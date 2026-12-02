@@ -625,7 +625,7 @@ export default class Lanes extends View {
       .when(Boolean(lane.branch), (el) => el.child(
         div().id(`wt-${lane.id}-${lane.key(pr)}`).p(4).rounded(4).flex_none().text_color(this.creating.has(`worktree ${pr.key}`) ? t.muted : t.dim)
           .hover((s) => s.bg(t.hover).text_color(t.foreground))
-          .tooltip(`New worktree: ${lane.branch(pr)}`)
+          .tooltip(`Create new worktree: ${lane.branch(pr)}`)
           .on_click((_e, cx) => { cx.stop_propagation(); this.newWorktree(lane, pr, cx); })
           .child(svg("mods/workspace-chrome/branch.svg").size(13))))
       .when(Boolean(lane.copy), (el) => {
