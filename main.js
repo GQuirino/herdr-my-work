@@ -1,4 +1,4 @@
-// My Work (mod folder: lanes): long-lived queues in the sidebar, between Spaces and Agents.
+// My Work (mod folder: herdr-my-work): long-lived queues in the sidebar, between Spaces and Agents.
 // Awaiting Reviews: open PRs waiting for my review (gh search prs --review-requested=@me) in the checkout set in
 // config.json (repoFolder); keeps up to maxSessions review sessions (tabs running an agent) going at once. Click a PR
 // to start or jump to its session. My PRs: my open PRs in any repo, each with a status signal; click opens the PR.
