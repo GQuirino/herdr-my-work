@@ -78,6 +78,30 @@ async function identify(lane) {
   }
 }
 
+// One call to the Jira REST API. The token comes from the shell environment of an interactive zsh (an
+// app started from the Dock does not read ~/.zshrc) and is handed to curl on stdin by a builtin, so it
+// never shows in `ps`. Resolves to { status, data }; throws when the call itself could not be made.
+async function jiraCall(method, path, body) {
+  const script = [
+    'tok=${(P)3}',
+    '[ -n "$tok" ] || { print -u2 "environment variable $3 is not set in your shell"; exit 3 }',
+    'args=(); [ -n "$6" ] && args=(--data "$6")',
+    'print "@@BEGIN@@"',
+    'print -r -- "user = \"$2:$tok\"" | curl -sS --max-time 25 -K - -X "$4" "https://$1$5" -H "Accept: application/json"'
+      + ' -H "Content-Type: application/json" "${args[@]}" -w "\n@@HTTP@@%{http_code}"',
+  ].join("\n");
+  const r = await exec("zsh", ["-ic", script, "zsh", cfg.jiraSite, cfg.jiraEmail, cfg.jiraTokenEnv, method, path, body ? JSON.stringify(body) : ""], { timeout: 45000 });
+  const out = r.stdout.split("@@BEGIN@@").pop() ?? "";
+  const [text, code] = out.split("\n@@HTTP@@");
+  if (!code) throw new Error(r.stderr.trim().split("\n").pop() || `zsh exited ${r.code}`);
+  let data = {};
+  try { data = JSON.parse(text || "{}"); } catch {}
+  const status = Number(code.trim());
+  if (status === 401) throw new Error("authentication failed: check jiraEmail and the token");
+  return { status, data };
+}
+const jiraError = (r) => `${(r.data.errorMessages ?? [])[0] ?? Object.values(r.data.errors ?? {})[0] ?? "request failed"} (HTTP ${r.status})`;
+
 const LANES = [
   {
     id: "awaiting-review-lane",
@@ -392,24 +416,11 @@ const LANES = [
       try { await readConfig(); } catch { this.disabled = true; return []; }
       if (!cfg.jiraSite || !cfg.jiraEmail) { this.disabled = true; return []; }
       this.disabled = false;
-      // The token comes from the shell environment of an interactive zsh (an app started from the Dock
-      // does not read ~/.zshrc). It is passed to curl on stdin by a builtin, so it never shows in `ps`.
-      const script = [
-        'tok=${(P)4}',
-        '[ -n "$tok" ] || { print -u2 "environment variable $4 is not set in your shell"; exit 3 }',
-        'print "@@BEGIN@@"',
-        'print -r -- "user = \"$2:$tok\"" | curl -sS --max-time 25 -K - -G "https://$1/rest/api/3/search/jql"'
-          + ' -H "Accept: application/json" --data-urlencode "jql=$3" --data-urlencode "maxResults=$5"'
-          + ' --data-urlencode "fields=summary,status,priority,issuetype,updated,project,$6" -w "\n@@HTTP@@%{http_code}"',
-      ].join("\n");
-      const r = await exec("zsh", ["-ic", script, "zsh", cfg.jiraSite, cfg.jiraEmail, cfg.jiraJql ?? DEFAULT_JQL, cfg.jiraTokenEnv, String(cfg.jiraMax), cfg.jiraPointsField], { timeout: 45000 });
-      const out = r.stdout.split("@@BEGIN@@").pop() ?? "";
-      const [body, code] = out.split("\n@@HTTP@@");
-      if (!code) throw new Error(r.stderr.trim().split("\n").pop() || `zsh exited ${r.code}`);
-      let data = {};
-      try { data = JSON.parse(body || "{}"); } catch {}
-      if (code.trim() === "401") throw new Error("authentication failed: check jiraEmail and the token");
-      if (code.trim() !== "200") throw new Error(`${(data.errorMessages ?? [])[0] ?? "request failed"} (HTTP ${code.trim()})`);
+      const q = new URLSearchParams({ jql: cfg.jiraJql ?? DEFAULT_JQL, maxResults: String(cfg.jiraMax),
+        fields: `summary,status,priority,issuetype,updated,project,${cfg.jiraPointsField}` });
+      const r = await jiraCall("GET", `/rest/api/3/search/jql?${q}`);
+      if (r.status !== 200) throw new Error(jiraError(r));
+      const data = r.data;
       return (data.issues ?? []).map((i) => {
         const f = i.fields ?? {};
         return {
@@ -423,6 +434,16 @@ const LANES = [
       });
     },
     key: (t) => t.key,
+    // Moving a ticket on: the transitions Jira allows for it right now, and performing one.
+    transitions: async (t) => {
+      const r = await jiraCall("GET", `/rest/api/3/issue/${t.key}/transitions`);
+      if (r.status !== 200) throw new Error(jiraError(r));
+      return (r.data.transitions ?? []).map((x) => ({ id: x.id, name: x.name, to: x.to?.name ?? x.name, category: x.to?.statusCategory?.key }));
+    },
+    transition: async (t, id) => {
+      const r = await jiraCall("POST", `/rest/api/3/issue/${t.key}/transitions`, { transition: { id } });
+      if (r.status !== 204 && r.status !== 200) throw new Error(jiraError(r));
+    },
     // The branch for a ticket: its key, then the title as words (TPD-1234-fix-the-thing), 40 chars of them.
     branch: (t) => {
       const words = String(t.title ?? "").toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").split(/[^a-z0-9]+/).filter(Boolean);
@@ -467,6 +488,7 @@ function age(iso) {
 export default class Lanes extends View {
   init(_props, cx) {
     this.folded = new Set();
+    this.menu = null; // the Jira ticket whose transitions are listed: { key, loading, items, error }
     this.creating = new Set(); // sessions whose worktree is being made
     this.activity = []; // background actions shown in the lane: { text, state }
     this.data = {}; // lane id -> { prs, error, loading, at }
@@ -622,6 +644,14 @@ export default class Lanes extends View {
             : div().truncate().text_size(11).text_color(t.dim).child(sub)),
       )
       .when(Boolean(session), (el) => el.child(this.dot(t, status)))
+      .when(Boolean(lane.transitions), (el) => el.child(
+        div().id(`move-${lane.id}-${lane.key(pr)}`).p(4).rounded(4).flex_none()
+          .text_color(this.menu?.key === pr.key ? t.foreground : t.dim)
+          .when(this.menu?.key === pr.key, (x) => x.bg(t.hover))
+          .hover((s) => s.bg(t.hover).text_color(t.foreground))
+          .tooltip(`Move ${pr.key} to another status (now: ${pr.status ?? "?"})`)
+          .on_click((_e, cx) => { cx.stop_propagation(); this.toggleMenu(lane, pr, cx); })
+          .child(svg("mods/workspace-chrome/chevron-right.svg").size(13))))
       .when(Boolean(lane.branch), (el) => el.child(
         div().id(`wt-${lane.id}-${lane.key(pr)}`).p(4).rounded(4).flex_none().text_color(this.creating.has(`worktree ${pr.key}`) ? t.muted : t.dim)
           .hover((s) => s.bg(t.hover).text_color(t.foreground))
@@ -638,6 +668,48 @@ export default class Lanes extends View {
             .on_click((_e, cx) => { cx.stop_propagation(); this.copyText(c.text, c.text, cx); })
             .child(svg("mods/workspace-chrome/files.svg").size(13)));
       });
+  }
+
+  // Opens (or closes) the list of statuses a ticket can move to, as Jira allows them for it right now.
+  toggleMenu(lane, pr, cx) {
+    if (this.menu?.key === pr.key) { this.menu = null; cx.notify(); return; }
+    const menu = { key: pr.key, loading: true, items: [], error: null };
+    this.menu = menu;
+    cx.notify();
+    cx.spawn(async (cx) => {
+      try { menu.items = await lane.transitions(pr); } catch (e) { menu.error = String(e?.message ?? e).split("\n")[0]; }
+      menu.loading = false;
+      cx.notify();
+    });
+  }
+
+  menuRows(t, lane, pr) {
+    const m = this.menu;
+    const row = (id, ...kids) => h_flex().id(id).pl(26).pr(8).h(28).flex_none().rounded(6).items_center().gap(8).text_size(12).children(kids);
+    if (m.loading) return [row(`tr-${pr.key}-loading`, div().text_color(t.dim).child("Loading statuses…"))];
+    if (m.error) return [row(`tr-${pr.key}-err`, div().truncate().text_color(t.blocked).child(`jira: ${m.error}`))];
+    if (!m.items.length) return [row(`tr-${pr.key}-none`, div().text_color(t.dim).child("No transitions available"))];
+    const color = { new: t.dim, indeterminate: "#4c8dff", done: SIGNAL.green };
+    return m.items.map((x) => row(`tr-${pr.key}-${x.id}`,
+      div().size(7).flex_none().rounded(4).bg(color[x.category] ?? t.dim),
+      div().flex_1().truncate().text_color(t.foreground).child(`→ ${x.to}`),
+    ).cursor_pointer().hover((s) => s.bg(t.hover)).tooltip(`Transition "${x.name}": ${pr.status ?? "?"} → ${x.to}`)
+      .on_click((_e, cx) => this.moveTo(lane, pr, x, cx)));
+  }
+
+  moveTo(lane, pr, tr, cx) {
+    this.menu = null;
+    cx.notify();
+    cx.spawn(async (cx) => {
+      const end = this.act(cx, lane)(`Moving ${pr.key} to ${tr.to}`);
+      try {
+        await lane.transition(pr, tr.id);
+        end("done", `${pr.key} is now ${tr.to}`);
+        this.refresh(lane, cx);
+      } catch (e) {
+        end("error", `Could not move ${pr.key}: ${String(e?.message ?? e).split("\n")[0]}`);
+      }
+    });
   }
 
   // A git worktree for a Jira ticket, on a new branch named after it, from the remote's default branch,
@@ -775,7 +847,7 @@ export default class Lanes extends View {
                 ...(gopen ? g.prs.map((pr) => this.prRow(t, lane, pr, sessions)) : []),
               ];
             })
-            : d.prs.map((pr) => this.prRow(t, lane, pr, sessions));
+            : d.prs.flatMap((pr) => [this.prRow(t, lane, pr, sessions), ...(lane.transitions && this.menu?.key === lane.key(pr) ? this.menuRows(t, lane, pr) : [])]);
       const log = !open ? [] : this.activity.filter((e) => e.lane === lane.id).map((e) =>
         h_flex().px(8).py(3).gap(7).flex_none().items_start().text_size(11.5)
           .tooltip(e.text)
