@@ -4,5 +4,6 @@
   "refreshSeconds": 120,
   "jiraSite": "your-company.atlassian.net",
   "jiraEmail": "you@your-company.com",
-  "jiraTokenEnv": "ATLASSIAN_TOKEN"
+  "jiraTokenEnv": "ATLASSIAN_TOKEN",
+  "jiraPointsField": "customfield_10055"
 }

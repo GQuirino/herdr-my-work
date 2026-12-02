@@ -81,6 +81,7 @@ Settings live in `config.json` next to `main.js` (in the mod's folder, whatever 
 | `jiraEmail` | none | The email of your Atlassian account. |
 | `jiraTokenEnv` | `ATLASSIAN_TOKEN` | Name of the **environment variable** that holds your Jira API token. The token itself is never stored in `config.json`. |
 | `jiraJql` | assigned to you, not done | The JQL query for the lane, e.g. `project = ABC AND assignee = currentUser() AND sprint in openSprints()`. |
+| `jiraPointsField` | `customfield_10055` | The custom field that holds story points on your site (the id differs per site). `none` hides the points tag. |
 | `jiraMax` | `30` | Maximum tickets shown (1 to 100). |
 | `mergedDays` | `3` | How many days a merged PR stays in My PRs. `0` hides merged PRs. |
 | `refreshSeconds` | `120` | How often the lanes poll GitHub. Minimum `15`; lower values are raised to 15. |

@@ -25,7 +25,7 @@ const DEFAULT_MERGED_DAYS = 3;
 const DEFAULT_REFRESH_SECONDS = 120;
 const MIN_REFRESH_SECONDS = 15; // below this gh would hit GitHub's rate limits
 const cfg = { repoFolder: null, agent: null, mergedDays: DEFAULT_MERGED_DAYS, refreshSeconds: DEFAULT_REFRESH_SECONDS,
-  jiraSite: null, jiraEmail: null, jiraTokenEnv: "ATLASSIAN_TOKEN", jiraJql: null, jiraMax: 30 };
+  jiraSite: null, jiraEmail: null, jiraTokenEnv: "ATLASSIAN_TOKEN", jiraJql: null, jiraMax: 30, jiraPointsField: "customfield_10055" };
 const DEFAULT_JQL = "assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC";
 async function readConfig() {
   let raw;
@@ -43,6 +43,8 @@ async function readConfig() {
   cfg.jiraEmail = str(json.jiraEmail);
   cfg.jiraTokenEnv = /^[A-Za-z_][A-Za-z0-9_]*$/.test(str(json.jiraTokenEnv) ?? "") ? str(json.jiraTokenEnv) : "ATLASSIAN_TOKEN";
   cfg.jiraJql = str(json.jiraJql);
+  // The custom field that holds story points differs per site (here "Story Points"). "none" hides the tag.
+  cfg.jiraPointsField = /^(customfield_\d+|none)$/.test(str(json.jiraPointsField) ?? "") ? str(json.jiraPointsField) : "customfield_10055";
   const jm = Number(json.jiraMax);
   cfg.jiraMax = Number.isFinite(jm) ? Math.min(Math.max(Math.round(jm), 1), 100) : 30;
   // mergedDays: how long a merged PR stays in My PRs (0 hides them). Optional.
@@ -398,9 +400,9 @@ const LANES = [
         'print "@@BEGIN@@"',
         'print -r -- "user = \"$2:$tok\"" | curl -sS --max-time 25 -K - -G "https://$1/rest/api/3/search/jql"'
           + ' -H "Accept: application/json" --data-urlencode "jql=$3" --data-urlencode "maxResults=$5"'
-          + ' --data-urlencode "fields=summary,status,priority,issuetype,updated,project" -w "\n@@HTTP@@%{http_code}"',
+          + ' --data-urlencode "fields=summary,status,priority,issuetype,updated,project,$6" -w "\n@@HTTP@@%{http_code}"',
       ].join("\n");
-      const r = await exec("zsh", ["-ic", script, "zsh", cfg.jiraSite, cfg.jiraEmail, cfg.jiraJql ?? DEFAULT_JQL, cfg.jiraTokenEnv, String(cfg.jiraMax)], { timeout: 45000 });
+      const r = await exec("zsh", ["-ic", script, "zsh", cfg.jiraSite, cfg.jiraEmail, cfg.jiraJql ?? DEFAULT_JQL, cfg.jiraTokenEnv, String(cfg.jiraMax), cfg.jiraPointsField], { timeout: 45000 });
       const out = r.stdout.split("@@BEGIN@@").pop() ?? "";
       const [body, code] = out.split("\n@@HTTP@@");
       if (!code) throw new Error(r.stderr.trim().split("\n").pop() || `zsh exited ${r.code}`);
@@ -416,6 +418,7 @@ const LANES = [
           updatedAt: String(f.updated ?? "").replace(/([+-]\d\d)(\d\d)$/, "$1:$2"),
           status: f.status?.name, category: f.status?.statusCategory?.key, priority: f.priority?.name,
           type: f.issuetype?.name, project: f.project?.key,
+          points: typeof f[cfg.jiraPointsField] === "number" ? f[cfg.jiraPointsField] : null,
         };
       });
     },
@@ -424,12 +427,13 @@ const LANES = [
     copy: (t) => ({ text: t.key, link: t.url }),
     chips: (t) => {
       const out = [{ text: t.key, pill: "#4b5563" }];
+      if (t.points != null) out.push({ text: `${t.points} ${t.points === 1 ? "pt" : "pts"}`, pill: "#4a5a86" });
       if (t.status) out.push({ text: t.status, color: t.category === "indeterminate" ? "#4c8dff" : null });
       if (["Highest", "High", "Blocker", "Critical"].includes(t.priority)) out.push({ text: t.priority, color: SIGNAL.red });
       out.push({ text: age(t.updatedAt), color: null });
       return out;
     },
-    tooltip: (t) => `${t.key}: ${t.title}\n${[t.type, t.status, t.priority && `priority ${t.priority}`].filter(Boolean).join(" · ")}\nUpdated ${age(t.updatedAt)} ago`,
+    tooltip: (t) => `${t.key}: ${t.title}\n${[t.type, t.status, t.priority && `priority ${t.priority}`, t.points != null && `${t.points} points`].filter(Boolean).join(" · ")}\nUpdated ${age(t.updatedAt)} ago`,
   },
 ];
 
