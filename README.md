@@ -12,7 +12,7 @@ Open PRs where your review is requested, newest first, excluding drafts and PRs 
 
 - Each row shows the title, an `author: name` tag and `repo#number · age`.
 - Hover for a tooltip with every reviewer and where they stand (approved, changes requested, commented, review requested), plus who approved.
-- Click a PR to start a **read-only Claude review session**: a git worktree on the PR's branch, with a tab running `claude` and the `/code-review` skill. Click again to jump back to the session.
+- Click a PR to start a **read-only review session**: a git worktree on the PR's branch, with a tab running your coding agent. Click again to jump back to the session.
 - Up to 3 sessions run at once. Worktrees are cleaned up once the PR is merged or you approve it.
 
 ![Awaiting Reviews](screenshots/awaiting-reviews.png)
@@ -33,7 +33,7 @@ Chips under the title show the reason: a red **`changes · reviewer`** pill (fir
 
 - herdr-app
 - [`gh`](https://cli.github.com), authenticated (`gh auth login`)
-- the [`claude`](https://claude.com/claude-code) CLI (for review sessions)
+- a coding agent installed in herdr (e.g. Claude Code, Codex): the mod uses herdr's own list of installed agents, so it is not tied to one
 - a local git checkout of the repo you review (for Awaiting Reviews)
 
 ## Install
@@ -53,6 +53,7 @@ Settings live in `config.json` next to `main.js`. It is gitignored, so your path
 ```json
 {
   "repoFolder": "~/path/to/your/github/checkout",
+  "agent": "claude",
   "mergedDays": 3,
   "refreshSeconds": 120
 }
@@ -61,10 +62,15 @@ Settings live in `config.json` next to `main.js`. It is gitignored, so your path
 | Key | Default | Description |
 | --- | --- | --- |
 | `repoFolder` | *required* | Local checkout of the repo you review. Awaiting Reviews takes its PRs from this checkout's GitHub repo and creates the review worktrees from it. `~` is expanded. |
+| `agent` | first installed | Which agent runs review sessions, by its herdr key (e.g. `claude`, `codex`). Optional: without it, the first installed agent in herdr's list (most used first) is used. If the named agent isn't installed, the click shows a warning instead of starting a session. |
 | `mergedDays` | `3` | How many days a merged PR stays in My PRs. `0` hides merged PRs. |
 | `refreshSeconds` | `120` | How often the lanes poll GitHub. Minimum `15`; lower values are raised to 15. |
 
 Only `repoFolder` is required, and only by Awaiting Reviews. If `config.json` is missing or invalid, that lane shows an error telling you what to fix, and **My PRs** keeps working with its defaults.
+
+### Agents
+
+Review sessions use whichever agent herdr reports as installed; nothing is hard-wired. The review is always asked to be read-only (no edits, commits, pushes or PR changes; approving or requesting changes is left to you). With **Claude Code** this is also enforced through a permission deny-list and the `/code-review` skill is used. Other agents get the same instructions in plain words only, so they are not technically prevented from changing files.
 
 ## Development
 

@@ -1,11 +1,11 @@
 // My Work (mod folder: lanes): long-lived queues in the sidebar, between Spaces and Agents.
 // Awaiting Reviews: open PRs waiting for my review (gh search prs --review-requested=@me) in the checkout set in
-// config.json (repoFolder); keeps up to maxSessions review sessions (tabs running claude) going at once. Click a PR
+// config.json (repoFolder); keeps up to maxSessions review sessions (tabs running an agent) going at once. Click a PR
 // to start or jump to its session. My PRs: my open PRs in any repo, each with a status signal; click opens the PR.
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { exec, hc, home, appHome, readTextFile, spaces, panes, run, theme, checking, window, layout, notify } from "herdr";
+import { exec, hc, home, appHome, readTextFile, knownAgents, spaces, panes, run, theme, checking, window, layout, notify } from "herdr";
 
 const TICK_MS = 5000; // how often the lanes check whether they are due; the interval itself is refreshSeconds
 
@@ -18,13 +18,16 @@ const SIGNAL = { red: "#e5534b", yellow: "#d9a441", green: "#3fb950" };
 const DEFAULT_MERGED_DAYS = 3;
 const DEFAULT_REFRESH_SECONDS = 120;
 const MIN_REFRESH_SECONDS = 15; // below this gh would hit GitHub's rate limits
-const cfg = { repoFolder: null, mergedDays: DEFAULT_MERGED_DAYS, refreshSeconds: DEFAULT_REFRESH_SECONDS };
+const cfg = { repoFolder: null, agent: null, mergedDays: DEFAULT_MERGED_DAYS, refreshSeconds: DEFAULT_REFRESH_SECONDS };
 async function readConfig() {
   let raw;
   try { raw = await readTextFile(`${appHome()}/mods/lanes/config.json`); }
   catch { throw new Error("Missing config.json: copy config.example.json to config.json and set repoFolder"); }
   let json;
   try { json = JSON.parse(raw) ?? {}; } catch { throw new Error("config.json is not valid JSON"); }
+  // agent: which of herdr's installed agents runs the review sessions (a programs.json key, e.g. "claude",
+  // "codex"). Optional: without it, the first installed agent in herdr's list is used.
+  cfg.agent = typeof json.agent === "string" && json.agent.trim() ? json.agent.trim() : null;
   // mergedDays: how long a merged PR stays in My PRs (0 hides them). Optional.
   const d = Number(json.mergedDays);
   cfg.mergedDays = json.mergedDays != null && Number.isFinite(d) && d >= 0 ? d : DEFAULT_MERGED_DAYS;
@@ -230,13 +233,15 @@ const LANES = [
       }
     },
     key: (pr) => `${pr.repository?.nameWithOwner}#${pr.number}`,
-    // The session a PR gets: a tab named after it, running claude.
+    // The session a PR gets: a tab named after it, running the agent chosen by pickAgent().
     tabName: (pr) => `review ${pr.repository?.nameWithOwner}#${pr.number}`,
     // The session is read-only: it must not change the checkout or the PR. These are denied through
     // --settings (one value, so it can't swallow the task as a variadic flag would). Inline review
     // comments stay possible through `gh api`. A deny list can't stop every shell trick, so the
     // task says the same in words.
-    agent: () => ["claude", "--settings", JSON.stringify({
+    // `run` is the agent's own command from herdr (knownAgents). Only Claude Code can be locked down
+    // with --settings; other agents rely on the read-only wording of the task.
+    agent: (run, key) => key !== "claude" ? run : [...run, "--settings", JSON.stringify({
       permissions: {
         deny: [
           "Edit", "Write", "NotebookEdit",
@@ -249,9 +254,9 @@ const LANES = [
         ],
       },
     })],
-    task: (pr) => [
-      // The first line makes the session run the /code-review skill on the PR; the rest is its brief.
-      `/code-review ${pr.url}`,
+    task: (pr, key) => [
+      // Claude Code runs its /code-review skill on the PR; any other agent gets the same ask in words.
+      key === "claude" ? `/code-review ${pr.url}` : `Review this pull request: ${pr.url}`,
       `You are in a read-only review worktree of its head. Do not modify any file, do not commit or push, and do not change the PR (no merge, close, edit or push). Approve it or request changes (gh pr review) only when I ask you to, and never on your own.`,
       `Use gh pr view and gh pr diff, and read the code here. Find correctness bugs and risks, ranked.`,
       `You may write suggestions as inline comments on the PR: create a PENDING review with them (gh api repos/${pr.repository?.nameWithOwner}/pulls/${pr.number}/reviews, with a comments array of path, line, side and body, and no event), using a \`\`\`suggestion block where a concrete fix helps. Leave the pending review for me to submit.`,
@@ -437,6 +442,19 @@ export default class Lanes extends View {
     return out;
   }
 
+  // The agent for a review session: the one named in config.json (`agent`), else the first of herdr's
+  // installed agents. Returns { key, name, run } or throws a sentence that says what to do.
+  async pickAgent() {
+    const list = (await knownAgents()).filter((a) => a.installed);
+    if (cfg.agent) {
+      const a = list.find((x) => x.key === cfg.agent);
+      if (!a) throw new Error(`Agent "${cfg.agent}" (config.json) is not installed. Installed: ${list.map((x) => x.key).join(", ") || "none"}`);
+      return a;
+    }
+    if (!list.length) throw new Error("No agent is installed in herdr: install one (e.g. claude, codex) to start review sessions");
+    return list[0];
+  }
+
   open(lane, pr, sessions, cx) {
     const name = lane.tabName(pr);
     const existing = sessions.get(name);
@@ -455,10 +473,14 @@ export default class Lanes extends View {
     this.creating.add(name);
     cx.spawn(async (cx) => {
       try {
+        // Resolve the agent first, so a missing one never leaves a worktree behind.
+        let agent;
+        try { agent = await this.pickAgent(); }
+        catch (e) { notify({ title: lane.label, body: String(e?.message ?? e), level: "warning" }); throw e; }
         const path = await lane.worktree.call(lane, pr, this.act(cx, lane));
-        const end = this.act(cx, lane)(`Launching session ${name}`);
-        run("tab.new", { name, folder: path, argv: lane.agent(), task: lane.task(pr) });
-        end("done", `Launched session ${name}`);
+        const end = this.act(cx, lane)(`Launching ${agent.name} session ${name}`);
+        run("tab.new", { name, folder: path, argv: lane.agent(agent.run, agent.key), task: lane.task(pr, agent.key) });
+        end("done", `Launched ${agent.name} session ${name}`);
       } catch {
         // worktree() already put the reason on screen
       }
