@@ -1,4 +1,5 @@
 {
   "repoFolder": "~/path/to/your/github/checkout",
-  "mergedDays": 3
+  "mergedDays": 3,
+  "refreshSeconds": 120
 }

@@ -7,7 +7,7 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { exec, hc, home, appHome, readTextFile, spaces, panes, run, theme, checking, window, layout, notify } from "herdr";
 
-const POLL_MS = 120000;
+const TICK_MS = 5000; // how often the lanes check whether they are due; the interval itself is refreshSeconds
 
 // Worktrees the review lane created: path -> { n, branch, newBranch }. Kept across restarts.
 const loadWorktrees = () => { try { return JSON.parse(localStorage.getItem("worktrees") ?? "{}") ?? {}; } catch { return {}; } };
@@ -16,7 +16,9 @@ const SIGNAL = { red: "#e5534b", yellow: "#d9a441", green: "#3fb950" };
 
 // Settings come from <mod folder>/config.json (see config.example.json). Loaded before every fetch.
 const DEFAULT_MERGED_DAYS = 3;
-const cfg = { repoFolder: null, mergedDays: DEFAULT_MERGED_DAYS };
+const DEFAULT_REFRESH_SECONDS = 120;
+const MIN_REFRESH_SECONDS = 15; // below this gh would hit GitHub's rate limits
+const cfg = { repoFolder: null, mergedDays: DEFAULT_MERGED_DAYS, refreshSeconds: DEFAULT_REFRESH_SECONDS };
 async function readConfig() {
   let raw;
   try { raw = await readTextFile(`${appHome()}/mods/lanes/config.json`); }
@@ -26,6 +28,9 @@ async function readConfig() {
   // mergedDays: how long a merged PR stays in My PRs (0 hides them). Optional.
   const d = Number(json.mergedDays);
   cfg.mergedDays = json.mergedDays != null && Number.isFinite(d) && d >= 0 ? d : DEFAULT_MERGED_DAYS;
+  // refreshSeconds: how often the lanes poll GitHub. Optional; applies from the next poll.
+  const r = Number(json.refreshSeconds);
+  cfg.refreshSeconds = json.refreshSeconds != null && Number.isFinite(r) ? Math.max(r, MIN_REFRESH_SECONDS) : DEFAULT_REFRESH_SECONDS;
   return json;
 }
 // For the lanes that need the checkout: repoFolder is required.
@@ -34,8 +39,8 @@ async function loadConfig() {
   if (typeof repoFolder !== "string" || !repoFolder.trim()) throw new Error("config.json: set repoFolder to your local checkout");
   cfg.repoFolder = repoFolder.trim().replace(/^~(?=\/|$)/, home());
 }
-// My PRs works without a config file: only mergedDays is read, with its default when missing.
-async function loadOptionalConfig() { try { await readConfig(); } catch { cfg.mergedDays = DEFAULT_MERGED_DAYS; } }
+// My PRs works without a config file: only mergedDays and refreshSeconds are read, with its default when missing.
+async function loadOptionalConfig() { try { await readConfig(); } catch { cfg.mergedDays = DEFAULT_MERGED_DAYS; cfg.refreshSeconds = DEFAULT_REFRESH_SECONDS; } }
 
 // Resolves, once per lane, the GitHub repo of the configured repoFolder and my login (lane.repo, lane.me).
 async function identify(lane) {
@@ -368,11 +373,13 @@ export default class Lanes extends View {
     this.creating = new Set(); // sessions whose worktree is being made
     this.activity = []; // background actions shown in the lane: { text, state }
     this.data = {}; // lane id -> { prs, error, loading, at }
-    for (const lane of LANES) this.data[lane.id] = { prs: [], error: null, loading: false, at: 0 };
+    for (const lane of LANES) this.data[lane.id] = { prs: [], error: null, loading: false, at: 0, tried: 0 };
     if (checking()) return;
-    cx.timer.every(POLL_MS, (cx) => {
+    // A short tick, and each lane refreshes when refreshSeconds (config.json) have passed since its
+    // last try: a changed setting applies without a restart, and a hidden window catches up quickly.
+    cx.timer.every(TICK_MS, (cx) => {
       if (window()?.visible === false) return;
-      for (const lane of LANES) this.refresh(lane, cx);
+      for (const lane of LANES) if (Date.now() - this.data[lane.id].tried >= cfg.refreshSeconds * 1000) this.refresh(lane, cx);
     });
     for (const lane of LANES) this.refresh(lane, cx);
   }
@@ -381,6 +388,7 @@ export default class Lanes extends View {
     const d = this.data[lane.id];
     if (d.loading) return;
     d.loading = true;
+    d.tried = Date.now();
     cx.notify();
     cx.spawn(async (cx) => {
       try {

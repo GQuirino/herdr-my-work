@@ -22,5 +22,6 @@ Copy `config.example.json` to `config.json` and set `repoFolder` to your local c
 | --- | --- | --- |
 | `repoFolder` | required | Local checkout used by Awaiting Reviews |
 | `mergedDays` | `3` | How many days a merged PR stays in My PRs (`0` hides merged PRs) |
+| `refreshSeconds` | `120` | How often the lanes poll GitHub (minimum `15`) |
 
  Without it, the lanes show an error asking you to create it.
