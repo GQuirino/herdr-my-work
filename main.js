@@ -45,7 +45,6 @@ const LANES = [
     id: "awaiting-review-lane",
     label: "Awaiting Reviews",
     maxSessions: 3, // n: review sessions the lane keeps open at once
-    groupBy: (pr) => pr.author?.login, // PRs are listed under their author
     // The lane only works for this checkout: PRs come from its GitHub repo, sessions start in it.
     get folder() { return cfg.repoFolder; },
     // Fetch: open PRs in that repo where my review is requested.
@@ -66,7 +65,7 @@ const LANES = [
         "--repo", this.repo,
         "--search", "review-requested:@me draft:false",
         "--state", "open",
-        "--json", "number,title,url,author,isDraft,updatedAt,headRefName,latestReviews",
+        "--json", "number,title,url,author,isDraft,updatedAt,headRefName,latestReviews,reviews,reviewRequests,reviewDecision",
         "--limit", "30",
       ], { timeout: 30000 });
       if (r.code !== 0) throw new Error(r.stderr.trim() || `gh exited ${r.code}`);
@@ -76,7 +75,35 @@ const LANES = [
       const approvedByMe = (pr) => (pr.latestReviews ?? []).some((v) => v.author?.login === this.me && v.state === "APPROVED");
       const all = JSON.parse(r.stdout || "[]");
       this.approved = new Set(all.filter(approvedByMe).map((pr) => pr.number));
-      return all.filter((pr) => !approvedByMe(pr)).map((pr) => ({ ...pr, repository }));
+      return all.filter((pr) => !approvedByMe(pr)).map((pr) => ({ ...pr, repository }))
+        .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+    },
+    // Under the title: an author tag, then repo#number and age.
+    chips: (pr) => [
+      { text: `author: ${pr.author?.login ?? "?"}`, pill: "#4b5563" },
+      { text: `${pr.repository?.name ?? ""}#${pr.number} · ${age(pr.updatedAt)}`, color: null },
+    ],
+    // Every reviewer and where they stand: a decisive review (approved / changes requested) beats
+    // a plain comment; asked-but-not-yet-reviewed people come last.
+    tooltip: (pr) => {
+      const state = new Map();
+      for (const v of pr.reviews ?? []) {
+        const who = v.author?.login;
+        if (!who || who === pr.author?.login) continue;
+        const prev = state.get(who);
+        const decisive = ["APPROVED", "CHANGES_REQUESTED", "DISMISSED"].includes(v.state);
+        if (decisive || !prev || prev === "COMMENTED") if (v.state !== "PENDING") state.set(who, v.state);
+      }
+      const label = { APPROVED: "✓ approved", CHANGES_REQUESTED: "✕ changes requested", COMMENTED: "commented", DISMISSED: "review dismissed" };
+      const lines = [...state].map(([who, st]) => `  ${who}: ${label[st] ?? st.toLowerCase()}`);
+      for (const rq of pr.reviewRequests ?? []) {
+        const who = rq.login ?? rq.slug ?? rq.name;
+        if (who && !state.has(who)) lines.push(`  ${who}: review requested`);
+      }
+      const approvers = [...state].filter(([, st]) => st === "APPROVED").map(([who]) => who);
+      return `${pr.title}\n${pr.repository?.nameWithOwner}#${pr.number}\n`
+        + (approvers.length ? `Approved by ${approvers.join(", ")}` : "Not approved yet")
+        + (lines.length ? `\nReviewers:\n${lines.join("\n")}` : "\nNo reviewers yet");
     },
     // Each session gets a git worktree of the configured checkout on the PR's own branch, under the
     // directory the Herdr worktree dialog uses.
