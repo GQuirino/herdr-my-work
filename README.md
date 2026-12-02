@@ -16,4 +16,11 @@ Copy this folder into `~/.config/herdr-app/mods/lanes`, then reload herdr-app.
 
 ## Configuration
 Copy `config.example.json` to `config.json` and set `repoFolder` to your local checkout
-(`~` is expanded). `config.json` is gitignored. Without it, the lanes show an error asking you to create it.
+(`~` is expanded). `config.json` is gitignored.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `repoFolder` | required | Local checkout used by Awaiting Reviews |
+| `mergedDays` | `3` | How many days a merged PR stays in My PRs (`0` hides merged PRs) |
+
+ Without it, the lanes show an error asking you to create it.

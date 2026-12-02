@@ -15,16 +15,27 @@ const saveWorktrees = (r) => { try { localStorage.setItem("worktrees", JSON.stri
 const SIGNAL = { red: "#e5534b", yellow: "#d9a441", green: "#3fb950" };
 
 // Settings come from <mod folder>/config.json (see config.example.json). Loaded before every fetch.
-const cfg = { repoFolder: null };
-async function loadConfig() {
+const DEFAULT_MERGED_DAYS = 3;
+const cfg = { repoFolder: null, mergedDays: DEFAULT_MERGED_DAYS };
+async function readConfig() {
   let raw;
   try { raw = await readTextFile(`${appHome()}/mods/lanes/config.json`); }
   catch { throw new Error("Missing config.json: copy config.example.json to config.json and set repoFolder"); }
-  let repoFolder;
-  try { repoFolder = JSON.parse(raw)?.repoFolder; } catch { throw new Error("config.json is not valid JSON"); }
+  let json;
+  try { json = JSON.parse(raw) ?? {}; } catch { throw new Error("config.json is not valid JSON"); }
+  // mergedDays: how long a merged PR stays in My PRs (0 hides them). Optional.
+  const d = Number(json.mergedDays);
+  cfg.mergedDays = json.mergedDays != null && Number.isFinite(d) && d >= 0 ? d : DEFAULT_MERGED_DAYS;
+  return json;
+}
+// For the lanes that need the checkout: repoFolder is required.
+async function loadConfig() {
+  const { repoFolder } = await readConfig();
   if (typeof repoFolder !== "string" || !repoFolder.trim()) throw new Error("config.json: set repoFolder to your local checkout");
   cfg.repoFolder = repoFolder.trim().replace(/^~(?=\/|$)/, home());
 }
+// My PRs works without a config file: only mergedDays is read, with its default when missing.
+async function loadOptionalConfig() { try { await readConfig(); } catch { cfg.mergedDays = DEFAULT_MERGED_DAYS; } }
 
 // Resolves, once per lane, the GitHub repo of the configured repoFolder and my login (lane.repo, lane.me).
 async function identify(lane) {
@@ -243,7 +254,7 @@ const LANES = [
     ].join("\n"),
   },
   {
-    // All my open PRs (any repo), merged ones are left out, each with a signal:
+    // All my open PRs (any repo) plus the ones merged in the last `mergedDays` days (config.json, default 3), each with a signal:
     // RED: changes requested, CI failing or a merge conflict. YELLOW: CI running, merge state
     // still being computed, or the branch is behind. GREEN: nothing in the way, or merged.
     // A click opens the PR in the browser.
@@ -254,20 +265,26 @@ const LANES = [
     link: true,
     empty: "You have no open PRs.",
     fetch: async function () {
+      await loadOptionalConfig();
       await identify(this);
-      const query = `query($open:String!){
-        open: search(query:$open,type:ISSUE,first:50){ nodes{ ...pr } } }
+      const query = `query($open:String!,$merged:String!){
+        open: search(query:$open,type:ISSUE,first:50){ nodes{ ...pr } }
+        merged: search(query:$merged,type:ISSUE,first:30){ nodes{ ...pr } } }
         fragment pr on PullRequest { number title url isDraft state updatedAt mergedAt headRefName
           mergeable mergeStateStatus reviewDecision repository{ name nameWithOwner }
           reviews(last:100){ nodes{ author{ login } state } }
           commits(last:1){ nodes{ commit{ statusCheckRollup{ state contexts(first:100){ nodes{ __typename
             ... on CheckRun{ name status conclusion } ... on StatusContext{ context state } } } } } } } }`;
       const r = await exec("gh", ["api", "graphql", "-f", `query=${query}`,
-        "-f", `open=is:pr is:open draft:false author:${this.me}`], { timeout: 30000 });
+        "-f", `open=is:pr is:open draft:false author:${this.me}`,
+        // A zero window asks for merged PRs from the future: none come back.
+        "-f", `merged=is:pr is:merged author:${this.me} merged:>=${new Date(Date.now() + (cfg.mergedDays > 0 ? -cfg.mergedDays * 86400000 : 86400000)).toISOString().slice(0, 19)}Z`], { timeout: 30000 });
       if (r.code !== 0) throw new Error(r.stderr.trim() || `gh exited ${r.code}`);
       const data = JSON.parse(r.stdout || "{}")?.data ?? {};
       const rank = { red: 0, yellow: 1, green: 2 };
-      return (data.open?.nodes ?? [])
+      const since = Date.now() - cfg.mergedDays * 86400000;
+      const merged = cfg.mergedDays > 0 ? (data.merged?.nodes ?? []).filter((pr) => Date.parse(pr?.mergedAt) >= since) : [];
+      return [...(data.open?.nodes ?? []), ...merged]
         .filter((pr) => pr?.number)
         .map((pr) => {
           const merged = pr.state === "MERGED";

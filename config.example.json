@@ -1,3 +1,4 @@
 {
-  "repoFolder": "~/path/to/your/github/checkout"
+  "repoFolder": "~/path/to/your/github/checkout",
+  "mergedDays": 3
 }
