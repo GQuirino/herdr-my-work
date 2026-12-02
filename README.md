@@ -36,7 +36,7 @@ Chips under the title show the reason: a red **`changes · reviewer`** pill (fir
 
 ### Jira (optional)
 
-Jira tickets assigned to you that aren't done, most recently updated first. Each row shows the title, a gray ticket-key tag, the status (blue when in progress), the priority when it is High or above, and its age. Hover for the type, status and priority; click to open the ticket in the browser.
+Jira tickets assigned to you that aren't done, most recently updated first. Each row shows the title, a gray ticket-key tag, the status (blue when in progress), the priority when it is High or above, and its age. Hover for the type, status and priority; click to open the ticket in the browser. The copy icon at the right of a row copies the ticket key; right-clicking the row copies its link.
 
 The lane is **hidden unless `jiraSite` and `jiraEmail` are set** in `config.json`. See [Jira setup](#jira-setup).
 

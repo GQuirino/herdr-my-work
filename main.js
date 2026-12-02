@@ -420,6 +420,8 @@ const LANES = [
       });
     },
     key: (t) => t.key,
+    // Copy: the button on the row copies the ticket key; a right-click on the row copies its link.
+    copy: (t) => ({ text: t.key, link: t.url }),
     chips: (t) => {
       const out = [{ text: t.key, pill: "#4b5563" }];
       if (t.status) out.push({ text: t.status, color: t.category === "indeterminate" ? "#4c8dff" : null });
@@ -608,7 +610,24 @@ export default class Lanes extends View {
                 : div().flex_none().whitespace_nowrap().text_color(c.color ?? t.dim).child(c.text)))
             : div().truncate().text_size(11).text_color(t.dim).child(sub)),
       )
-      .when(Boolean(session), (el) => el.child(this.dot(t, status)));
+      .when(Boolean(session), (el) => el.child(this.dot(t, status)))
+      .when(Boolean(lane.copy), (el) => {
+        const c = lane.copy(pr);
+        return el
+          .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); this.copyText(c.link, c.link, cx); })
+          .child(div().id(`copy-${lane.id}-${lane.key(pr)}`).p(4).rounded(4).flex_none().text_color(t.dim)
+            .hover((s) => s.bg(t.hover).text_color(t.foreground))
+            .tooltip(`Copy ${c.text} (right-click the row: copy link)`)
+            .on_click((_e, cx) => { cx.stop_propagation(); this.copyText(c.text, c.text, cx); })
+            .child(svg("mods/workspace-chrome/files.svg").size(13)));
+      });
+  }
+
+  // Puts text on the clipboard and says so.
+  copyText(text, what, cx) {
+    cx.write_to_clipboard(text);
+    notify({ title: "Copied", body: what, level: "success", timeout: 2500 });
+    cx.notify();
   }
 
   dot(t, status) {
