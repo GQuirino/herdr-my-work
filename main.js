@@ -1,7 +1,7 @@
 // My Work (mod folder: lanes): long-lived queues in the sidebar, between Spaces and Agents.
-// For now one lane: review-lane. It fetches every open PR waiting for my review
-// (gh search prs --review-requested=@me) for the checkout set in config.json (repoFolder) only, and keeps up to MAX_SESSIONS review
-// sessions (tabs running claude) going at once. Click a PR to start or jump to its session.
+// Awaiting Reviews: open PRs waiting for my review (gh search prs --review-requested=@me) in the checkout set in
+// config.json (repoFolder); keeps up to maxSessions review sessions (tabs running claude) going at once. Click a PR
+// to start or jump to its session. My PRs: my open PRs in any repo, each with a status signal; click opens the PR.
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
@@ -216,70 +216,6 @@ const LANES = [
     ].join("\n"),
   },
   {
-    // My own open PRs with feedback to address: changes requested, or approved/commented with
-    // unresolved review threads. No new session: a click focuses the session already on the PR's
-    // branch and hands it the list of comments to address.
-    id: "changes-requested-lane",
-    label: "Changes Requested",
-    get folder() { return cfg.repoFolder; },
-    empty: "No review feedback waiting on you.",
-    fetch: async function () {
-      await loadConfig();
-      await identify(this);
-      const query = `query($q:String!){ search(query:$q,type:ISSUE,first:30){ nodes{ ... on PullRequest{
-        number title url isDraft updatedAt headRefName reviewDecision
-        latestReviews(first:10){ nodes{ author{login} state body } }
-        reviewThreads(first:100){ nodes{ isResolved isOutdated path line
-          comments(first:20){ nodes{ author{login} body url } } } } } } } }`;
-      const r = await exec("gh", ["api", "graphql", "-f", `query=${query}`, "-f", `q=repo:${this.repo} is:pr is:open draft:false author:${this.me}`], { timeout: 30000 });
-      if (r.code !== 0) throw new Error(r.stderr.trim() || `gh exited ${r.code}`);
-      const repository = { name: this.repo.split("/")[1], nameWithOwner: this.repo };
-      const nodes = JSON.parse(r.stdout || "{}")?.data?.search?.nodes ?? [];
-      return nodes
-        .filter((pr) => pr?.number)
-        .map((pr) => ({
-          ...pr,
-          repository,
-          threads: (pr.reviewThreads?.nodes ?? []).filter((th) => !th.isResolved),
-          // Review bodies that carry feedback: someone else's changes-requested or approval with text.
-          reviews: (pr.latestReviews?.nodes ?? []).filter((v) => v.author?.login !== this.me && v.body?.trim() && (v.state === "CHANGES_REQUESTED" || v.state === "APPROVED")),
-        }))
-        // Only what is still open: an unresolved thread, or a changes-requested review whose text
-        // says what to change. A changes-requested PR with every thread resolved and nothing else
-        // to act on is not shown (the reviewer just hasn't re-approved yet).
-        .filter((pr) => pr.threads.length > 0 || (pr.reviewDecision === "CHANGES_REQUESTED" && pr.reviews.some((v) => v.state === "CHANGES_REQUESTED")))
-        .sort((a, b) => (b.reviewDecision === "CHANGES_REQUESTED") - (a.reviewDecision === "CHANGES_REQUESTED"));
-    },
-    key: (pr) => `${pr.repository?.nameWithOwner}#${pr.number}`,
-    subtitle: (pr) => {
-      const state = pr.reviewDecision === "CHANGES_REQUESTED" ? "changes requested" : pr.reviewDecision === "APPROVED" ? "approved" : "comments";
-      return `#${pr.number} · ${state} · ${pr.threads.length} unresolved · ${age(pr.updatedAt)}`;
-    },
-    // The session already working on the PR's branch: a terminal pane there, an agent first.
-    pane: (pr) => {
-      const c = panes().filter((p) => p.terminal && p.branch === pr.headRefName);
-      return c.find((p) => p.program?.agent) ?? c[0] ?? null;
-    },
-    prompt: (pr) => {
-      const clip = (s, n = 1500) => (s.length > n ? `${s.slice(0, n)}…` : s);
-      const out = [
-        `Address the review feedback on PR #${pr.number} (${pr.url}) for branch ${pr.headRefName}.`,
-        `Review decision: ${pr.reviewDecision ?? "none"}.`,
-      ];
-      for (const v of pr.reviews) out.push(``, `Review by @${v.author?.login} (${v.state}):`, clip(v.body.trim()));
-      out.push(``, `Unresolved review threads (${pr.threads.length}):`);
-      pr.threads.forEach((th, i) => {
-        const [first, ...replies] = th.comments?.nodes ?? [];
-        out.push(``, `${i + 1}. ${th.path ?? "?"}${th.line ? `:${th.line}` : ""}${th.isOutdated ? " (outdated)" : ""}`,
-          `   @${first?.author?.login ?? "?"}: ${clip((first?.body ?? "").trim()).replace(/\n/g, "\n   ")}`);
-        for (const c of replies) out.push(`   ↳ @${c.author?.login ?? "?"}: ${clip((c.body ?? "").trim(), 600).replace(/\n/g, "\n     ")}`);
-        if (first?.url) out.push(`   ${first.url}`);
-      });
-      out.push(``, `Work through them one at a time: make the fix, or say why it shouldn't change. Don't push or reply on GitHub until I say so.`);
-      return out.join("\n");
-    },
-  },
-  {
     // All my open PRs (any repo), merged ones are left out, each with a signal:
     // RED: changes requested, CI failing or a merge conflict. YELLOW: CI running, merge state
     // still being computed, or the branch is behind. GREEN: nothing in the way, or merged.
@@ -296,7 +232,7 @@ const LANES = [
         open: search(query:$open,type:ISSUE,first:50){ nodes{ ...pr } } }
         fragment pr on PullRequest { number title url isDraft state updatedAt mergedAt headRefName
           mergeable mergeStateStatus reviewDecision repository{ name nameWithOwner }
-          latestReviews(first:20){ nodes{ author{ login } state } }
+          reviews(last:100){ nodes{ author{ login } state } }
           commits(last:1){ nodes{ commit{ statusCheckRollup{ state contexts(first:100){ nodes{ __typename
             ... on CheckRun{ name status conclusion } ... on StatusContext{ context state } } } } } } } }`;
       const r = await exec("gh", ["api", "graphql", "-f", `query=${query}`,
@@ -323,14 +259,21 @@ const LANES = [
             else if (c.state === "PENDING" || c.state === "EXPECTED") waiting.push(name);
           }
           const ci = !roll ? null : failing.length ? "FAILURE" : waiting.length ? "PENDING" : "SUCCESS";
-          const changers = [...new Set((pr.latestReviews?.nodes ?? []).filter((v) => v.state === "CHANGES_REQUESTED").map((v) => v.author?.login).filter(Boolean))];
+          // Who is blocking: each reviewer's latest decisive review (a later plain comment does not
+          // withdraw a change request), kept if it is still CHANGES_REQUESTED.
+          const verdict = new Map();
+          for (const v of pr.reviews?.nodes ?? []) {
+            if (v.author?.login && ["CHANGES_REQUESTED", "APPROVED", "DISMISSED"].includes(v.state)) verdict.set(v.author.login, v.state);
+          }
+          const changers = [...verdict].filter(([, st]) => st === "CHANGES_REQUESTED").map(([login]) => login);
+          const changesRequested = pr.reviewDecision === "CHANGES_REQUESTED" || changers.length > 0;
           const conflict = pr.mergeable === "CONFLICTING" || pr.mergeStateStatus === "DIRTY";
           let signal = "green";
           if (!merged) {
-            if (changers.length || ci === "FAILURE" || ci === "ERROR" || conflict) signal = "red";
+            if (changesRequested || ci === "FAILURE" || ci === "ERROR" || conflict) signal = "red";
             else if (ci === "PENDING" || ci === "EXPECTED" || pr.mergeable === "UNKNOWN" || pr.mergeStateStatus === "BEHIND") signal = "yellow";
           }
-          return { ...pr, merged, ci, ciFailing: failing, ciWaiting: waiting, changers, conflict, signal };
+          return { ...pr, merged, ci, ciFailing: failing, ciWaiting: waiting, changers, changesRequested, conflict, signal };
         })
         .sort((a, b) => a.merged - b.merged || rank[a.signal] - rank[b.signal] || Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
     },
@@ -347,10 +290,11 @@ const LANES = [
         : pr.mergeStateStatus === "BEHIND" ? { text: "behind", color: SIGNAL.yellow }
         : { text: "no conflict", color: SIGNAL.green };
       const out = [ci, merge];
-      if (pr.changers.length) out.push({ text: `changes: ${pr.changers.join(", ")}`, color: SIGNAL.red });
+      // First, and as a filled pill: it is what needs action, and the row clips whatever overflows.
+      if (pr.changesRequested) out.unshift({ text: pr.changers.length ? `changes · ${pr.changers.join(", ")}` : "changes requested", pill: SIGNAL.red });
       return out;
     },
-    tooltip: (pr) => `${pr.title}\n${pr.repository?.nameWithOwner}#${pr.number}${pr.merged ? " · merged" : ""}${pr.ciFailing?.length ? `\nCI failing: ${pr.ciFailing.join(", ")}` : ""}${pr.ciWaiting?.length ? `\nCI waiting on: ${pr.ciWaiting.join(", ")}` : ""}${pr.changers.length ? `\nChanges requested by ${pr.changers.join(", ")}` : ""}`,
+    tooltip: (pr) => `${pr.title}\n${pr.repository?.nameWithOwner}#${pr.number}${pr.merged ? " · merged" : ""}${pr.ciFailing?.length ? `\nCI failing: ${pr.ciFailing.join(", ")}` : ""}${pr.ciWaiting?.length ? `\nCI waiting on: ${pr.ciWaiting.join(", ")}` : ""}${pr.changesRequested ? `\nChanges requested${pr.changers.length ? ` by ${pr.changers.join(", ")}` : ""}` : ""}`,
   },
 ];
 
@@ -482,73 +426,9 @@ export default class Lanes extends View {
     return [...by].map(([name, list]) => ({ name, prs: list }));
   }
 
-  // Changes Requested lane: focus the session on the PR's branch and hand it the comments.
-  pick(lane, pr, cx) {
-    const pane = lane.pane(pr);
-    if (!pane) {
-      // No session on the branch: look for a git worktree that has it checked out, and open one there.
-      const key = `${lane.id}:${pr.number}`;
-      if (this.creating.has(key)) return;
-      this.creating.add(key);
-      cx.spawn(async (cx) => {
-        const act = this.act(cx, lane);
-        const end = act(`No open session on ${pr.headRefName}, looking for its git worktree`);
-        try {
-          const r = await exec("git", ["worktree", "list", "--porcelain"], { cwd: lane.folder, timeout: 30000 });
-          if (r.code !== 0) throw new Error(r.stderr.trim() || "git worktree list failed");
-          let path = null;
-          let cur = null;
-          for (const line of r.stdout.split("\n")) {
-            if (line.startsWith("worktree ")) cur = line.slice(9);
-            else if (line === `branch refs/heads/${pr.headRefName}`) path = cur;
-          }
-          if (!path) {
-            end("error", `No git worktree has ${pr.headRefName} checked out`);
-          } else {
-            end("done", `Found git worktree ${tilde(path)}`);
-            const launched = act(`Launching session on ${tilde(path)}`);
-            run("tab.new", { name: `address #${pr.number} ${pr.headRefName}`, folder: path, argv: ["claude"], task: lane.prompt(pr) });
-            launched("done", `Launched session on ${tilde(path)} with ${pr.threads.length} review comments`);
-          }
-        } catch (e) {
-          end("error", `Worktree lookup failed: ${String(e?.message ?? e).split("\n")[0]}`);
-        }
-        this.creating.delete(key);
-        cx.notify();
-      });
-      return;
-    }
-    run("pane.focus", { pane: pane.pane });
-    // A session exists: just open it, and check where the PR stands now (nothing is sent to it).
-    const checkKey = `${lane.id}:${pr.number}`;
-    if (this.creating.has(checkKey)) return;
-    this.creating.add(checkKey);
-    cx.spawn(async (cx) => {
-      const end = this.act(cx, lane)(`Opened session on ${pr.headRefName}, checking the status of #${pr.number}`);
-      try {
-        const prs = await lane.fetch.call(lane);
-        const d = this.data[lane.id];
-        d.prs = prs;
-        d.error = null;
-        d.at = Date.now();
-        const now = prs.find((p) => p.number === pr.number);
-        if (!now) end("done", `#${pr.number} has no open review feedback anymore`);
-        else {
-          const decision = now.reviewDecision === "CHANGES_REQUESTED" ? "changes requested" : now.reviewDecision === "APPROVED" ? "approved" : "comments";
-          end("done", `#${pr.number}: ${decision}, ${now.threads.length} unresolved thread${now.threads.length === 1 ? "" : "s"}`);
-        }
-      } catch (e) {
-        end("error", `Could not check #${pr.number}: ${String(e?.message ?? e).split("\n")[0]}`);
-      }
-      this.creating.delete(checkKey);
-      cx.notify();
-    });
-  }
-
   prRow(t, lane, pr, sessions) {
     const session = lane.tabName ? sessions.get(lane.tabName(pr)) : null;
-    const branchPane = lane.pane?.(pr);
-    const status = lane.pane ? branchPane?.status : session?.tab.status;
+    const status = session?.tab.status;
     // Grouped by author: the group header already names them.
     const sub = lane.subtitle?.(pr) ?? `${pr.repository?.name ?? ""}#${pr.number}${lane.groupBy ? "" : ` · ${pr.author?.login ?? "?"}`} · ${age(pr.updatedAt)}${pr.isDraft ? " · draft" : ""}`;
     return h_flex()
@@ -560,20 +440,22 @@ export default class Lanes extends View {
       .items_center()
       .gap(9)
       .cursor_pointer()
-      .when((session?.tab.active && session?.space.active) || branchPane?.focused, (el) => el.bg(t.selected))
+      .when(session?.tab.active && session?.space.active, (el) => el.bg(t.selected))
       .hover((s) => s.bg(t.hover))
       .tooltip(lane.tooltip?.(pr) ?? pr.title)
-      .on_click((_e, cx) => (lane.link ? cx.open_url(pr.url) : lane.pane ? this.pick(lane, pr, cx) : this.open(lane, pr, sessions, cx)))
+      .on_click((_e, cx) => (lane.link ? cx.open_url(pr.url) : this.open(lane, pr, sessions, cx)))
       .when(Boolean(lane.signal), (el) => el.child(div().size(9).flex_none().rounded(5).bg(SIGNAL[pr.signal])))
       .child(
         v_flex().flex_1().min_w(0).gap(1)
           .child(div().truncate().text_size(12.5).text_color(pr.isDraft ? t.muted : t.foreground).child(pr.title))
           .child(lane.chips
             ? h_flex().gap(6).min_w(0).overflow_hidden().text_size(11)
-              .children(lane.chips(pr).map((c) => div().flex_none().whitespace_nowrap().text_color(c.color ?? t.dim).child(c.text)))
+              .children(lane.chips(pr).map((c) => c.pill
+                ? div().flex_none().whitespace_nowrap().px(5).rounded(4).bg(c.pill).text_color("#ffffff").child(c.text)
+                : div().flex_none().whitespace_nowrap().text_color(c.color ?? t.dim).child(c.text)))
             : div().truncate().text_size(11).text_color(t.dim).child(sub)),
       )
-      .when(Boolean(session || branchPane), (el) => el.child(this.dot(t, status)));
+      .when(Boolean(session), (el) => el.child(this.dot(t, status)));
   }
 
   dot(t, status) {
