@@ -478,7 +478,7 @@ const LANES = [
       for (const w of words) { if ((slug ? slug.length + 1 : 0) + w.length > 40) break; slug += (slug ? "-" : "") + w; }
       return slug ? `${t.key}-${slug}` : t.key;
     },
-    // Copy: the button on the row copies the ticket key; a right-click on the row copies its link.
+    // Copy: the button on the row copies the ticket's link; a right-click on the row copies its key.
     copy: (t) => ({ text: t.key, link: t.url }),
     chips: (t) => {
       const out = [{ text: t.key, pill: "#4b5563" }];
@@ -688,11 +688,11 @@ export default class Lanes extends View {
       .when(Boolean(lane.copy), (el) => {
         const c = lane.copy(pr);
         return el
-          .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); this.copyText(c.link, c.link, cx); })
+          .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); this.copyText(c.text, c.text, cx); })
           .child(div().id(`copy-${lane.id}-${lane.key(pr)}`).p(4).rounded(4).flex_none().text_color(t.dim)
             .hover((s) => s.bg(t.hover).text_color(t.foreground))
-            .tooltip(`Copy ${c.text} (right-click the row: copy link)`)
-            .on_click((_e, cx) => { cx.stop_propagation(); this.copyText(c.text, c.text, cx); })
+            .tooltip(`Copy the link to ${c.text} (right-click the row: copy the key)`)
+            .on_click((_e, cx) => { cx.stop_propagation(); this.copyText(c.link, c.link, cx); })
             .child(svg("mods/workspace-chrome/files.svg").size(13)));
       });
   }
