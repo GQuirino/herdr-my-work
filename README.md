@@ -13,7 +13,7 @@ A sidebar panel for [herdr-app](https://herdr.dev) that keeps your pull-request 
 
 ## Purpose
 
-Reviewing and shepherding PRs means a lot of tab-switching between GitHub, CI and your terminal. **My Work** pulls it into the sidebar and polls GitHub for you, so you see at a glance what needs action. It has two lanes.
+Reviewing and shepherding PRs means a lot of tab-switching between GitHub, CI and your terminal. **My Work** pulls it into the sidebar and polls GitHub for you, so you see at a glance what needs action. It has three lanes; the third, Jira, is optional.
 
 ### Awaiting Reviews
 
@@ -33,6 +33,12 @@ Your own open PRs across all repos, plus the ones merged recently, each with a s
 - 🟢 **green**: nothing in the way, or merged
 
 Chips under the title show the reason: a red **`changes · reviewer`** pill (first in the row), `CI ✓ / CI … / CI ✕`, and `conflict` / `behind`. The tooltip lists failing or pending checks and who requested changes. Click a PR to open it in the browser.
+
+### Jira (optional)
+
+Jira tickets assigned to you that aren't done, most recently updated first. Each row shows the title, a gray ticket-key tag, the status (blue when in progress), the priority when it is High or above, and its age. Hover for the type, status and priority; click to open the ticket in the browser.
+
+The lane is **hidden unless `jiraSite` and `jiraEmail` are set** in `config.json`. See [Jira setup](#jira-setup).
 
 ## Requirements
 
@@ -71,10 +77,23 @@ Settings live in `config.json` next to `main.js` (in the mod's folder, whatever 
 | --- | --- | --- |
 | `repoFolder` | *required* | Local checkout of the repo you review. Awaiting Reviews takes its PRs from this checkout's GitHub repo and creates the review worktrees from it. `~` is expanded. |
 | `agent` | first installed | Which agent runs review sessions, by its herdr key (e.g. `claude`, `codex`). Optional: without it, the first installed agent in herdr's list (most used first) is used. If the named agent isn't installed, the click shows a warning instead of starting a session. |
+| `jiraSite` | none | Your Atlassian site, e.g. `your-company.atlassian.net`. With `jiraEmail`, turns the Jira lane on. |
+| `jiraEmail` | none | The email of your Atlassian account. |
+| `jiraTokenEnv` | `ATLASSIAN_TOKEN` | Name of the **environment variable** that holds your Jira API token. The token itself is never stored in `config.json`. |
+| `jiraJql` | assigned to you, not done | The JQL query for the lane, e.g. `project = ABC AND assignee = currentUser() AND sprint in openSprints()`. |
+| `jiraMax` | `30` | Maximum tickets shown (1 to 100). |
 | `mergedDays` | `3` | How many days a merged PR stays in My PRs. `0` hides merged PRs. |
 | `refreshSeconds` | `120` | How often the lanes poll GitHub. Minimum `15`; lower values are raised to 15. |
 
 Only `repoFolder` is required, and only by Awaiting Reviews. If `config.json` is missing or invalid, that lane shows an error telling you what to fix, and **My PRs** keeps working with its defaults.
+
+### Jira setup
+
+1. Create an API token at <https://id.atlassian.com/manage-profile/security/api-tokens>.
+2. Export it from your shell profile, e.g. in `~/.zshrc`: `export ATLASSIAN_TOKEN="..."`.
+3. Set `jiraSite` and `jiraEmail` in `config.json` (and `jiraTokenEnv` if your variable has another name).
+
+An app started from the Dock doesn't read `~/.zshrc`, so the mod reads the variable through an interactive `zsh`, which requires zsh. The token is handed to `curl` on stdin and never appears in a process list or in the repo.
 
 ### Agents
 

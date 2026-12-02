@@ -1,5 +1,8 @@
 {
   "repoFolder": "~/path/to/your/github/checkout",
   "mergedDays": 3,
-  "refreshSeconds": 120
+  "refreshSeconds": 120,
+  "jiraSite": "your-company.atlassian.net",
+  "jiraEmail": "you@your-company.com",
+  "jiraTokenEnv": "ATLASSIAN_TOKEN"
 }

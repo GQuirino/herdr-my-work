@@ -24,7 +24,9 @@ const MOD_DIR = (() => {
 const DEFAULT_MERGED_DAYS = 3;
 const DEFAULT_REFRESH_SECONDS = 120;
 const MIN_REFRESH_SECONDS = 15; // below this gh would hit GitHub's rate limits
-const cfg = { repoFolder: null, agent: null, mergedDays: DEFAULT_MERGED_DAYS, refreshSeconds: DEFAULT_REFRESH_SECONDS };
+const cfg = { repoFolder: null, agent: null, mergedDays: DEFAULT_MERGED_DAYS, refreshSeconds: DEFAULT_REFRESH_SECONDS,
+  jiraSite: null, jiraEmail: null, jiraTokenEnv: "ATLASSIAN_TOKEN", jiraJql: null, jiraMax: 30 };
+const DEFAULT_JQL = "assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC";
 async function readConfig() {
   let raw;
   try { raw = await readTextFile(`${MOD_DIR}/config.json`); }
@@ -34,6 +36,15 @@ async function readConfig() {
   // agent: which of herdr's installed agents runs the review sessions (a programs.json key, e.g. "claude",
   // "codex"). Optional: without it, the first installed agent in herdr's list is used.
   cfg.agent = typeof json.agent === "string" && json.agent.trim() ? json.agent.trim() : null;
+  // Jira lane (optional: hidden unless jiraSite and jiraEmail are set). The API token is never in
+  // this file: jiraTokenEnv names the environment variable of your shell (~/.zshrc) that holds it.
+  const str = (v) => (typeof v === "string" && v.trim() ? v.trim() : null);
+  cfg.jiraSite = str(json.jiraSite)?.replace(/^https?:\/\//, "").replace(/\/.*$/, "") ?? null;
+  cfg.jiraEmail = str(json.jiraEmail);
+  cfg.jiraTokenEnv = /^[A-Za-z_][A-Za-z0-9_]*$/.test(str(json.jiraTokenEnv) ?? "") ? str(json.jiraTokenEnv) : "ATLASSIAN_TOKEN";
+  cfg.jiraJql = str(json.jiraJql);
+  const jm = Number(json.jiraMax);
+  cfg.jiraMax = Number.isFinite(jm) ? Math.min(Math.max(Math.round(jm), 1), 100) : 30;
   // mergedDays: how long a merged PR stays in My PRs (0 hides them). Optional.
   const d = Number(json.mergedDays);
   cfg.mergedDays = json.mergedDays != null && Number.isFinite(d) && d >= 0 ? d : DEFAULT_MERGED_DAYS;
@@ -49,7 +60,7 @@ async function loadConfig() {
   cfg.repoFolder = repoFolder.trim().replace(/^~(?=\/|$)/, home());
 }
 // My PRs works without a config file: only mergedDays and refreshSeconds are read, with its default when missing.
-async function loadOptionalConfig() { try { await readConfig(); } catch { cfg.mergedDays = DEFAULT_MERGED_DAYS; cfg.refreshSeconds = DEFAULT_REFRESH_SECONDS; } }
+async function loadOptionalConfig() { try { await readConfig(); } catch { cfg.mergedDays = DEFAULT_MERGED_DAYS; cfg.refreshSeconds = DEFAULT_REFRESH_SECONDS; cfg.jiraSite = null; } }
 
 // Resolves, once per lane, the GitHub repo of the configured repoFolder and my login (lane.repo, lane.me).
 async function identify(lane) {
@@ -366,6 +377,58 @@ const LANES = [
     },
     tooltip: (pr) => `${pr.title}\n${pr.repository?.nameWithOwner}#${pr.number}${pr.merged ? " · merged" : ""}${pr.ciFailing?.length ? `\nCI failing: ${pr.ciFailing.join(", ")}` : ""}${pr.ciWaiting?.length ? `\nCI waiting on: ${pr.ciWaiting.join(", ")}` : ""}${pr.changesRequested ? `\nChanges requested${pr.changers.length ? ` by ${pr.changers.join(", ")}` : ""}` : ""}`,
   },
+  {
+    // Jira tickets assigned to me and not done (jiraJql in config.json can change the query). Hidden
+    // until jiraSite and jiraEmail are configured. A click opens the ticket in the browser.
+    id: "jira-lane",
+    label: "Jira",
+    link: true,
+    disabled: true, // until the config says otherwise (see fetch)
+    errorLabel: "jira",
+    empty: "No tickets assigned to you.",
+    fetch: async function () {
+      try { await readConfig(); } catch { this.disabled = true; return []; }
+      if (!cfg.jiraSite || !cfg.jiraEmail) { this.disabled = true; return []; }
+      this.disabled = false;
+      // The token comes from the shell environment of an interactive zsh (an app started from the Dock
+      // does not read ~/.zshrc). It is passed to curl on stdin by a builtin, so it never shows in `ps`.
+      const script = [
+        'tok=${(P)4}',
+        '[ -n "$tok" ] || { print -u2 "environment variable $4 is not set in your shell"; exit 3 }',
+        'print "@@BEGIN@@"',
+        'print -r -- "user = \"$2:$tok\"" | curl -sS --max-time 25 -K - -G "https://$1/rest/api/3/search/jql"'
+          + ' -H "Accept: application/json" --data-urlencode "jql=$3" --data-urlencode "maxResults=$5"'
+          + ' --data-urlencode "fields=summary,status,priority,issuetype,updated,project" -w "\n@@HTTP@@%{http_code}"',
+      ].join("\n");
+      const r = await exec("zsh", ["-ic", script, "zsh", cfg.jiraSite, cfg.jiraEmail, cfg.jiraJql ?? DEFAULT_JQL, cfg.jiraTokenEnv, String(cfg.jiraMax)], { timeout: 45000 });
+      const out = r.stdout.split("@@BEGIN@@").pop() ?? "";
+      const [body, code] = out.split("\n@@HTTP@@");
+      if (!code) throw new Error(r.stderr.trim().split("\n").pop() || `zsh exited ${r.code}`);
+      let data = {};
+      try { data = JSON.parse(body || "{}"); } catch {}
+      if (code.trim() === "401") throw new Error("authentication failed: check jiraEmail and the token");
+      if (code.trim() !== "200") throw new Error(`${(data.errorMessages ?? [])[0] ?? "request failed"} (HTTP ${code.trim()})`);
+      return (data.issues ?? []).map((i) => {
+        const f = i.fields ?? {};
+        return {
+          key: i.key, number: i.key, title: f.summary ?? i.key, isDraft: false,
+          url: `https://${cfg.jiraSite}/browse/${i.key}`,
+          updatedAt: String(f.updated ?? "").replace(/([+-]\d\d)(\d\d)$/, "$1:$2"),
+          status: f.status?.name, category: f.status?.statusCategory?.key, priority: f.priority?.name,
+          type: f.issuetype?.name, project: f.project?.key,
+        };
+      });
+    },
+    key: (t) => t.key,
+    chips: (t) => {
+      const out = [{ text: t.key, pill: "#4b5563" }];
+      if (t.status) out.push({ text: t.status, color: t.category === "indeterminate" ? "#4c8dff" : null });
+      if (["Highest", "High", "Blocker", "Critical"].includes(t.priority)) out.push({ text: t.priority, color: SIGNAL.red });
+      out.push({ text: age(t.updatedAt), color: null });
+      return out;
+    },
+    tooltip: (t) => `${t.key}: ${t.title}\n${[t.type, t.status, t.priority && `priority ${t.priority}`].filter(Boolean).join(" · ")}\nUpdated ${age(t.updatedAt)} ago`,
+  },
 ];
 
 function find(node, id) {
@@ -561,12 +624,12 @@ export default class Lanes extends View {
     const sessions = this.sessions();
 
     if (collapsed) {
-      const total = LANES.reduce((n, l) => n + this.data[l.id].prs.length, 0);
+      const total = LANES.filter((l) => !l.disabled).reduce((n, l) => n + this.data[l.id].prs.length, 0);
       return v_flex().w_full().flex_none().items_center().py(6).bg(t.chrome).border_t(1).border_color(t.border)
         .text_size(11).text_color(t.dim).child(String(total));
     }
 
-    const lanes = LANES.map((lane) => {
+    const lanes = LANES.filter((l) => !l.disabled).map((lane) => {
       const d = this.data[lane.id];
       const open = !this.folded.has(lane.id);
       const mine = lane.tabName ? sessions.size : 0; // every open review tab: the number the limit checks
@@ -604,7 +667,7 @@ export default class Lanes extends View {
               : div().text_size(12).child("↻")),
         );
       const body = !open ? [] : d.error
-        ? [div().px(8).py(4).text_size(12).text_color(t.blocked).child(`gh: ${d.error}`)]
+        ? [div().px(8).py(4).text_size(12).text_color(t.blocked).child(`${lane.errorLabel ?? "gh"}: ${d.error}`)]
         : d.prs.length === 0
           ? [div().px(8).py(4).text_size(12).text_color(t.dim).child(d.at ? (lane.empty ?? "Nothing waiting for your review.") : "Fetching…")]
           : lane.groupBy
