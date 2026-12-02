@@ -38,6 +38,13 @@ Chips under the title show the reason: a red **`changes · reviewer`** pill (fir
 
 Jira tickets assigned to you that aren't done, most recently updated first. Each row shows the title, a gray ticket-key tag, the status (blue when in progress), the priority when it is High or above, and its age. Hover for the type, status and priority; click to open the ticket in the browser. The arrow icon lists the statuses Jira allows for the ticket right now; pick one to move it (the lane then refreshes). The branch icon creates a git worktree for the ticket, on a new branch named after it (`TPD-1234-short-title`, from the remote's default branch), and opens a terminal tab in it; it needs `repoFolder`. The copy icon at the right of a row copies the ticket key; right-clicking the row copies its link.
 
+| The Jira lane | Move a ticket to another status | New worktree for a ticket |
+| :---: | :---: | :---: |
+| <img src="screenshots/jira-lane.png" width="300" alt="The Jira lane with sample tickets"> | <img src="screenshots/jira-move-status.png" width="300" alt="The list of statuses a ticket can move to"> | <img src="screenshots/jira-worktree.png" width="300" alt="The new-worktree button and its tooltip"> |
+| Key, points, status, priority and age | The statuses Jira allows for the ticket | The branch is named after the ticket |
+
+*Sample data: the tickets shown are fictional.*
+
 The lane is **hidden unless `jiraSite` and `jiraEmail` are set** in `config.json`. See [Jira setup](#jira-setup).
 
 ## Requirements
