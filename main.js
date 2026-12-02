@@ -423,6 +423,13 @@ const LANES = [
       });
     },
     key: (t) => t.key,
+    // The branch for a ticket: its key, then the title as words (TPD-1234-fix-the-thing), 40 chars of them.
+    branch: (t) => {
+      const words = String(t.title ?? "").toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").split(/[^a-z0-9]+/).filter(Boolean);
+      let slug = "";
+      for (const w of words) { if ((slug ? slug.length + 1 : 0) + w.length > 40) break; slug += (slug ? "-" : "") + w; }
+      return slug ? `${t.key}-${slug}` : t.key;
+    },
     // Copy: the button on the row copies the ticket key; a right-click on the row copies its link.
     copy: (t) => ({ text: t.key, link: t.url }),
     chips: (t) => {
@@ -615,6 +622,12 @@ export default class Lanes extends View {
             : div().truncate().text_size(11).text_color(t.dim).child(sub)),
       )
       .when(Boolean(session), (el) => el.child(this.dot(t, status)))
+      .when(Boolean(lane.branch), (el) => el.child(
+        div().id(`wt-${lane.id}-${lane.key(pr)}`).p(4).rounded(4).flex_none().text_color(this.creating.has(`worktree ${pr.key}`) ? t.muted : t.dim)
+          .hover((s) => s.bg(t.hover).text_color(t.foreground))
+          .tooltip(`New worktree: ${lane.branch(pr)}`)
+          .on_click((_e, cx) => { cx.stop_propagation(); this.newWorktree(lane, pr, cx); })
+          .child(svg("mods/workspace-chrome/branch.svg").size(13))))
       .when(Boolean(lane.copy), (el) => {
         const c = lane.copy(pr);
         return el
@@ -625,6 +638,61 @@ export default class Lanes extends View {
             .on_click((_e, cx) => { cx.stop_propagation(); this.copyText(c.text, c.text, cx); })
             .child(svg("mods/workspace-chrome/files.svg").size(13)));
       });
+  }
+
+  // A git worktree for a Jira ticket, on a new branch named after it, from the remote's default branch,
+  // under the directory the Herdr worktree dialog uses; then a terminal tab opens in it. If a worktree
+  // already has that branch, it is just opened. These worktrees are not registered with the review
+  // lane's cleanup, so nothing here is ever removed automatically.
+  newWorktree(lane, t, cx) {
+    const name = `worktree ${t.key}`;
+    if (this.creating.has(name)) return;
+    this.creating.add(name);
+    cx.notify();
+    cx.spawn(async (cx) => {
+      const branch = lane.branch(t);
+      const end = this.act(cx, lane)(`Creating worktree ${branch}`);
+      try {
+        await loadConfig();
+        const folder = cfg.repoFolder;
+        const git = (args) => exec("git", args, { cwd: folder, timeout: 120000 });
+        let dir = "~/.herdr/worktrees";
+        try {
+          const raw = await readTextFile(`${appHome()}/settings.json`);
+          const d = raw ? JSON.parse(raw)?.worktrees?.directory : null;
+          if (typeof d === "string" && d.trim()) dir = d.trim();
+        } catch {}
+        dir = dir.startsWith("~") ? home() + dir.slice(1) : dir;
+        const path = `${dir}/${folder.replace(/\/+$/, "").split("/").pop()}/${branch}`;
+        const listed = await git(["worktree", "list", "--porcelain"]);
+        if (listed.code !== 0) throw new Error(listed.stderr.trim() || "git worktree list failed");
+        let cur = null;
+        let existing = null;
+        for (const line of listed.stdout.split("\n")) {
+          if (line.startsWith("worktree ")) cur = line.slice(9);
+          else if (line === `branch refs/heads/${branch}`) existing = cur;
+        }
+        let target = existing;
+        if (existing) {
+          end("done", `Opened the existing worktree ${tilde(existing)}`);
+        } else {
+          if (listed.stdout.split("\n").includes(`worktree ${path}`)) throw new Error(`${tilde(path)} belongs to another branch`);
+          const head = await git(["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]);
+          const base = head.code === 0 ? head.stdout.trim() : "HEAD";
+          if (head.code === 0) await git(["fetch", "origin", base.replace(/^origin\//, "")]); // best effort: an offline fetch just uses what is local
+          const hasBranch = (await git(["show-ref", "--verify", "--quiet", `refs/heads/${branch}`])).code === 0;
+          const a = hasBranch ? await git(["worktree", "add", path, branch]) : await git(["worktree", "add", "--no-track", "-b", branch, path, base]);
+          if (a.code !== 0) throw new Error(a.stderr.trim() || "git worktree add failed");
+          target = path;
+          end("done", `Created worktree ${tilde(path)} from ${base}`);
+        }
+        run("tab.new", { name: t.key, folder: target });
+      } catch (e) {
+        end("error", `Worktree failed: ${String(e?.message ?? e).split("\n")[0]}`);
+      }
+      this.creating.delete(name);
+      cx.notify();
+    });
   }
 
   // Puts text on the clipboard and says so.
