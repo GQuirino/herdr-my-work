@@ -38,17 +38,21 @@ Chips under the title show the reason: a red **`changes · reviewer`** pill (fir
 
 ## Install
 
+Clone it into herdr-app's mods folder. The folder name is up to you; `lanes` is only an example.
+
 ```sh
-git clone https://github.com/GQuirino/herdr-my-work ~/.config/herdr-app/mods/lanes
-cd ~/.config/herdr-app/mods/lanes
-cp config.example.json config.json   # then edit it
+git clone https://github.com/GQuirino/herdr-my-work ~/.config/herdr-app/mods/my-work
+cd ~/.config/herdr-app/mods/my-work
+cp config.example.json config.json   # then set repoFolder
 ```
 
-The folder name must be `lanes`: the mod reads its config from `~/.config/herdr-app/mods/lanes/config.json`. herdr-app picks the mod up on its own; reload it if it doesn't show.
+herdr-app picks the mod up on its own; reload it if it doesn't show. The mod finds `config.json` in whatever folder it runs from, so the name doesn't matter.
+
+To update later: `git pull` in that folder.
 
 ## Configuration
 
-Settings live in `config.json` next to `main.js`. It is gitignored, so your paths stay local. Changes apply on the next refresh, with no restart.
+Settings live in `config.json` next to `main.js` (in the mod's folder, whatever you named it). It is gitignored, so your paths stay local. Changes apply on the next refresh, with no restart.
 
 ```json
 {

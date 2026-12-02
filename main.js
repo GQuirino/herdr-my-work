@@ -15,13 +15,19 @@ const saveWorktrees = (r) => { try { localStorage.setItem("worktrees", JSON.stri
 const SIGNAL = { red: "#e5534b", yellow: "#d9a441", green: "#3fb950" };
 
 // Settings come from <mod folder>/config.json (see config.example.json). Loaded before every fetch.
+// The folder this mod runs from, whatever it is called: herdr gives a mod no path of its own, but the
+// stack of an error names main.js. Falls back to the usual mods/lanes.
+const MOD_DIR = (() => {
+  try { const m = /(?:\(|at )(\/.*?)\/main\.js/.exec(new Error().stack); if (m) return m[1]; } catch {}
+  return `${appHome()}/mods/lanes`;
+})();
 const DEFAULT_MERGED_DAYS = 3;
 const DEFAULT_REFRESH_SECONDS = 120;
 const MIN_REFRESH_SECONDS = 15; // below this gh would hit GitHub's rate limits
 const cfg = { repoFolder: null, agent: null, mergedDays: DEFAULT_MERGED_DAYS, refreshSeconds: DEFAULT_REFRESH_SECONDS };
 async function readConfig() {
   let raw;
-  try { raw = await readTextFile(`${appHome()}/mods/lanes/config.json`); }
+  try { raw = await readTextFile(`${MOD_DIR}/config.json`); }
   catch { throw new Error("Missing config.json: copy config.example.json to config.json and set repoFolder"); }
   let json;
   try { json = JSON.parse(raw) ?? {}; } catch { throw new Error("config.json is not valid JSON"); }
