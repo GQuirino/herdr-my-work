@@ -16,10 +16,10 @@ const SIGNAL = { red: "#e5534b", yellow: "#d9a441", green: "#3fb950" };
 
 // Settings come from <mod folder>/config.json (see config.example.json). Loaded before every fetch.
 // The folder this mod runs from, whatever it is called: herdr gives a mod no path of its own, but the
-// stack of an error names main.js. Falls back to the usual mods/lanes.
+// stack of an error names main.js. Falls back to mods/herdr-my-work, the name a plain git clone gives.
 const MOD_DIR = (() => {
   try { const m = /(?:\(|at )(\/.*?)\/main\.js/.exec(new Error().stack); if (m) return m[1]; } catch {}
-  return `${appHome()}/mods/lanes`;
+  return `${appHome()}/mods/herdr-my-work`;
 })();
 const DEFAULT_MERGED_DAYS = 3;
 const DEFAULT_REFRESH_SECONDS = 120;

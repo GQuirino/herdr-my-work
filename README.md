@@ -43,15 +43,14 @@ Chips under the title show the reason: a red **`changes · reviewer`** pill (fir
 
 ## Install
 
-Clone it into herdr-app's mods folder. The folder name is up to you; `lanes` is only an example.
-
 ```sh
-git clone https://github.com/GQuirino/herdr-my-work ~/.config/herdr-app/mods/my-work
-cd ~/.config/herdr-app/mods/my-work
+cd ~/.config/herdr-app/mods
+git clone https://github.com/GQuirino/herdr-my-work
+cd herdr-my-work
 cp config.example.json config.json   # then set repoFolder
 ```
 
-herdr-app picks the mod up on its own; reload it if it doesn't show. The mod finds `config.json` in whatever folder it runs from, so the name doesn't matter.
+herdr-app picks the mod up on its own; reload it if it doesn't show. The folder name is up to you (clone into another name with `git clone <url> <name>`): the mod finds `config.json` in whatever folder it runs from. If you place it in a layout, reference the mod by that folder name.
 
 To update later: `git pull` in that folder.
 
