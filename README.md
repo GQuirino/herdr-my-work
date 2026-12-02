@@ -6,6 +6,16 @@ Current lane: **Awaiting Reviews** — lists open PRs where your review is reque
 (`gh search prs --review-requested=@me`) and keeps up to N Claude review sessions
 (each in its own git worktree on the PR branch). Click a PR to start or jump to its session.
 
+## Screenshots
+
+**Awaiting Reviews** — author tag, `repo#number`, and a tooltip with every reviewer and who approved:
+
+![Awaiting Reviews](screenshots/awaiting-reviews.png)
+
+**My PRs** — status signal, changes-requested pill with reviewer, CI/conflict chips, recently merged PRs:
+
+![My PRs](screenshots/my-prs.png)
+
 ## Requirements
 - herdr-app
 - [`gh`](https://cli.github.com) authenticated
