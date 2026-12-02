@@ -740,7 +740,7 @@ export default class Lanes extends View {
   }
 
   // A git worktree for a Jira ticket, on a new branch named after it, from the remote's default branch,
-  // under the directory the Herdr worktree dialog uses; then a terminal tab opens in it. If a worktree
+  // under the directory the Herdr worktree dialog uses; then a space opens on it, nested under the repo. If a worktree
   // already has that branch, it is just opened. These worktrees are not registered with the review
   // lane's cleanup, so nothing here is ever removed automatically.
   newWorktree(lane, t, cx) {
@@ -786,7 +786,11 @@ export default class Lanes extends View {
           target = path;
           end("done", `Created worktree ${tilde(path)} from ${base}`);
         }
-        run("tab.new", { name: t.key, folder: target });
+        // A space, like the worktree dialog opens: left unnamed it follows the checkout folder and nests
+        // under the repo in the sidebar. If one is already open on that folder, it is just shown.
+        const open = spaces().find((x) => x.machine == null && x.folder === target);
+        if (open) run("space.select", { id: open.id });
+        else run("space.new", { folder: target });
       } catch (e) {
         end("error", `Worktree failed: ${String(e?.message ?? e).split("\n")[0]}`);
       }
