@@ -25,7 +25,7 @@ const DEFAULT_MERGED_DAYS = 3;
 const DEFAULT_REFRESH_SECONDS = 120;
 const MIN_REFRESH_SECONDS = 15; // below this gh would hit GitHub's rate limits
 const cfg = { repoFolder: null, agent: null, mergedDays: DEFAULT_MERGED_DAYS, refreshSeconds: DEFAULT_REFRESH_SECONDS,
-  jiraSite: null, jiraEmail: null, jiraTokenEnv: "ATLASSIAN_TOKEN", jiraJql: null, jiraMax: 30, jiraPointsField: "customfield_10055" };
+  jiraSite: null, jiraEmail: null, jiraTokenEnv: "ATLASSIAN_TOKEN", jiraJql: null, jiraMax: 30, jiraPointsField: "customfield_10055", jiraMock: false };
 const DEFAULT_JQL = "assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC";
 async function readConfig() {
   let raw;
@@ -43,6 +43,7 @@ async function readConfig() {
   cfg.jiraEmail = str(json.jiraEmail);
   cfg.jiraTokenEnv = /^[A-Za-z_][A-Za-z0-9_]*$/.test(str(json.jiraTokenEnv) ?? "") ? str(json.jiraTokenEnv) : "ATLASSIAN_TOKEN";
   cfg.jiraJql = str(json.jiraJql);
+  cfg.jiraMock = json.jiraMock === true; // fictional tickets, for screenshots and demos
   // The custom field that holds story points differs per site (here "Story Points"). "none" hides the tag.
   cfg.jiraPointsField = /^(customfield_\d+|none)$/.test(str(json.jiraPointsField) ?? "") ? str(json.jiraPointsField) : "customfield_10055";
   const jm = Number(json.jiraMax);
@@ -62,7 +63,7 @@ async function loadConfig() {
   cfg.repoFolder = repoFolder.trim().replace(/^~(?=\/|$)/, home());
 }
 // My PRs works without a config file: only mergedDays and refreshSeconds are read, with its default when missing.
-async function loadOptionalConfig() { try { await readConfig(); } catch { cfg.mergedDays = DEFAULT_MERGED_DAYS; cfg.refreshSeconds = DEFAULT_REFRESH_SECONDS; cfg.jiraSite = null; } }
+async function loadOptionalConfig() { try { await readConfig(); } catch { cfg.mergedDays = DEFAULT_MERGED_DAYS; cfg.refreshSeconds = DEFAULT_REFRESH_SECONDS; cfg.jiraSite = null; cfg.jiraMock = false; } }
 
 // Resolves, once per lane, the GitHub repo of the configured repoFolder and my login (lane.repo, lane.me).
 async function identify(lane) {
@@ -101,6 +102,24 @@ async function jiraCall(method, path, body) {
   return { status, data };
 }
 const jiraError = (r) => `${(r.data.errorMessages ?? [])[0] ?? Object.values(r.data.errors ?? {})[0] ?? "request failed"} (HTTP ${r.status})`;
+
+// Fictional Jira tickets for screenshots and demos (config.json: "jiraMock": true). Nothing leaves the
+// machine: moving a ticket only changes this list, and the worktree button is disabled.
+const MOCK_FLOW = { Backlog: ["In Progress"], "In Progress": ["Backlog", "Ready for Review"], "Ready for Review": ["In Progress", "Done"] };
+const MOCK_CATEGORY = { Backlog: "new", "In Progress": "indeterminate", "Ready for Review": "indeterminate", Done: "done" };
+const mockJira = [
+  ["ACME-482", "Add retry logic to webhook delivery", "In Progress", "High", 3, "Story", 2],
+  ["ACME-479", "Fix timezone handling in the booking calendar", "Ready for Review", "Medium", 2, "Bug", 5],
+  ["ACME-471", "Add CSV export to the reports page", "Backlog", "Medium", 5, "Story", 20],
+  ["ACME-466", "Update onboarding copy on the welcome screen", "Backlog", "Low", 1, "Task", 27],
+  ["ACME-455", "Refactor invoice totals into a service object", "Backlog", "Highest", 8, "Story", 52],
+  ["ACME-441", "Search results flicker when the filters change", "In Progress", "Medium", null, "Bug", 70],
+].map(([key, title, status, priority, points, type, hours]) => ({ key, title, status, priority, points, type, hours }));
+const mockTickets = () => mockJira.map((m) => ({
+  key: m.key, number: m.key, title: m.title, isDraft: false, url: `https://acme.atlassian.net/browse/${m.key}`,
+  updatedAt: new Date(Date.now() - m.hours * 3600000).toISOString(), status: m.status, category: MOCK_CATEGORY[m.status],
+  priority: m.priority, type: m.type, project: "ACME", points: m.points,
+}));
 
 const LANES = [
   {
@@ -414,6 +433,7 @@ const LANES = [
     empty: "No tickets assigned to you.",
     fetch: async function () {
       try { await readConfig(); } catch { this.disabled = true; return []; }
+      if (cfg.jiraMock) { this.disabled = false; return mockTickets(); }
       if (!cfg.jiraSite || !cfg.jiraEmail) { this.disabled = true; return []; }
       this.disabled = false;
       const q = new URLSearchParams({ jql: cfg.jiraJql ?? DEFAULT_JQL, maxResults: String(cfg.jiraMax),
@@ -436,11 +456,18 @@ const LANES = [
     key: (t) => t.key,
     // Moving a ticket on: the transitions Jira allows for it right now, and performing one.
     transitions: async (t) => {
+      if (cfg.jiraMock) return (MOCK_FLOW[t.status] ?? []).map((to, i) => ({ id: String(i), name: to, to, category: MOCK_CATEGORY[to] }));
       const r = await jiraCall("GET", `/rest/api/3/issue/${t.key}/transitions`);
       if (r.status !== 200) throw new Error(jiraError(r));
       return (r.data.transitions ?? []).map((x) => ({ id: x.id, name: x.name, to: x.to?.name ?? x.name, category: x.to?.statusCategory?.key }));
     },
     transition: async (t, id) => {
+      if (cfg.jiraMock) {
+        const to = (MOCK_FLOW[t.status] ?? [])[Number(id)];
+        const m = mockJira.find((x) => x.key === t.key);
+        if (m && to) { m.status = to; m.hours = 0; }
+        return;
+      }
       const r = await jiraCall("POST", `/rest/api/3/issue/${t.key}/transitions`, { transition: { id } });
       if (r.status !== 204 && r.status !== 200) throw new Error(jiraError(r));
     },
@@ -717,6 +744,7 @@ export default class Lanes extends View {
   // already has that branch, it is just opened. These worktrees are not registered with the review
   // lane's cleanup, so nothing here is ever removed automatically.
   newWorktree(lane, t, cx) {
+    if (cfg.jiraMock) { notify({ title: "Mock mode", body: "No worktree is created for sample tickets.", level: "info" }); return; }
     const name = `worktree ${t.key}`;
     if (this.creating.has(name)) return;
     this.creating.add(name);

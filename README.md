@@ -96,6 +96,8 @@ Only `repoFolder` is required, and only by Awaiting Reviews. If `config.json` is
 
 An app started from the Dock doesn't read `~/.zshrc`, so the mod reads the variable through an interactive `zsh`, which requires zsh. The token is handed to `curl` on stdin and never appears in a process list or in the repo.
 
+For screenshots or demos, set `"jiraMock": true` in `config.json`: the lane then shows fictional `ACME-…` tickets, moving one only changes the sample list, and no worktree is created. Set it back to `false` (or remove it) for your real tickets.
+
 ### Agents
 
 Review sessions use whichever agent herdr reports as installed; nothing is hard-wired. The review is always asked to be read-only (no edits, commits, pushes or PR changes; approving or requesting changes is left to you). With **Claude Code** this is also enforced through a permission deny-list and the `/code-review` skill is used. Other agents get the same instructions in plain words only, so they are not technically prevented from changing files.
