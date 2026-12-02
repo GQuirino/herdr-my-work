@@ -85,20 +85,30 @@ const LANES = [
         if (r.code !== 0) throw new Error(r.stderr.trim() || "cannot resolve GitHub user");
         this.me = r.stdout.trim();
       }
-      const r = await exec("gh", [
+      const list = (search) => exec("gh", [
         "pr", "list",
         "--repo", this.repo,
-        "--search", "review-requested:@me draft:false",
+        "--search", search,
         "--state", "open",
         "--json", "number,title,url,author,isDraft,updatedAt,headRefName,latestReviews,reviews,reviewRequests,reviewDecision",
         "--limit", "30",
       ], { timeout: 30000 });
+      // Two searches: GitHub's review-requested index does not list a PR I already reviewed when the
+      // author asks me to look again, but reviewed-by does, and the PR's own reviewRequests (live)
+      // says whether I am asked again. The second search only adds PRs where I am requested directly.
+      const [r, again] = await Promise.all([list("review-requested:@me draft:false"), list("reviewed-by:@me draft:false -author:@me")]);
       if (r.code !== 0) throw new Error(r.stderr.trim() || `gh exited ${r.code}`);
       const repository = { name: this.repo.split("/")[1], nameWithOwner: this.repo };
       // Not approved yet: drop PRs whose latest review of mine is an approval (remembered in
       // this.approved, so cleanup can tell "approved by me" from "merged or closed").
       const approvedByMe = (pr) => (pr.latestReviews ?? []).some((v) => v.author?.login === this.me && v.state === "APPROVED");
       const all = JSON.parse(r.stdout || "[]");
+      if (again.code === 0) {
+        const have = new Set(all.map((pr) => pr.number));
+        for (const pr of JSON.parse(again.stdout || "[]")) {
+          if (!have.has(pr.number) && (pr.reviewRequests ?? []).some((q) => q.login === this.me)) all.push(pr);
+        }
+      }
       this.approved = new Set(all.filter(approvedByMe).map((pr) => pr.number));
       return all.filter((pr) => !approvedByMe(pr)).map((pr) => ({ ...pr, repository }))
         .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
