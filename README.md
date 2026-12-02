@@ -2,6 +2,15 @@
 
 A sidebar panel for [herdr-app](https://herdr.dev) that keeps your pull-request work in view, between **Spaces** and **Agents**: what is waiting on you, and where your own PRs stand.
 
+## Screenshots
+
+| The sidebar | Awaiting Reviews: reviewer tooltip | My PRs: status tooltip |
+| :---: | :---: | :---: |
+| <img src="screenshots/sidebar.png" width="300" alt="My Work in the sidebar"> | <img src="screenshots/awaiting-reviews-tooltip.png" width="300" alt="Awaiting Reviews with its reviewer tooltip"> | <img src="screenshots/my-prs-tooltip.png" width="300" alt="My PRs with its status tooltip"> |
+| Both lanes at a glance | Every reviewer and who approved | CI checks and who requested changes |
+
+*Sample data: the PRs, repo and people shown are fictional.*
+
 ## Purpose
 
 Reviewing and shepherding PRs means a lot of tab-switching between GitHub, CI and your terminal. **My Work** pulls it into the sidebar and polls GitHub for you, so you see at a glance what needs action. It has two lanes.
@@ -15,8 +24,6 @@ Open PRs where your review is requested, newest first, excluding drafts and PRs 
 - Click a PR to start a **read-only review session**: a git worktree on the PR's branch, with a tab running your coding agent. Click again to jump back to the session.
 - Up to 3 sessions run at once. Worktrees are cleaned up once the PR is merged or you approve it.
 
-![Awaiting Reviews](screenshots/awaiting-reviews.png)
-
 ### My PRs
 
 Your own open PRs across all repos, plus the ones merged recently, each with a status signal:
@@ -26,8 +33,6 @@ Your own open PRs across all repos, plus the ones merged recently, each with a s
 - 🟢 **green**: nothing in the way, or merged
 
 Chips under the title show the reason: a red **`changes · reviewer`** pill (first in the row), `CI ✓ / CI … / CI ✕`, and `conflict` / `behind`. The tooltip lists failing or pending checks and who requested changes. Click a PR to open it in the browser.
-
-![My PRs](screenshots/my-prs.png)
 
 ## Requirements
 
