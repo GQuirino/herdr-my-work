@@ -15,4 +15,5 @@ Current lane: **Awaiting Reviews** — lists open PRs where your review is reque
 Copy this folder into `~/.config/herdr-app/mods/lanes`, then reload herdr-app.
 
 ## Configuration
-Edit `REPO_FOLDER` at the top of `main.js` to point at your local checkout.
+Copy `config.example.json` to `config.json` and set `repoFolder` to your local checkout
+(`~` is expanded). `config.json` is gitignored. Without it, the lanes show an error asking you to create it.

@@ -1,6 +1,6 @@
 // My Work (mod folder: lanes): long-lived queues in the sidebar, between Spaces and Agents.
 // For now one lane: review-lane. It fetches every open PR waiting for my review
-// (gh search prs --review-requested=@me) for ~/Documents/BLA/tripleseat/tripleseat only, and keeps up to MAX_SESSIONS review
+// (gh search prs --review-requested=@me) for the checkout set in config.json (repoFolder) only, and keeps up to MAX_SESSIONS review
 // sessions (tabs running claude) going at once. Click a PR to start or jump to its session.
 
 import { View, div, svg } from "gpui-kit";
@@ -13,9 +13,20 @@ const POLL_MS = 120000;
 const loadWorktrees = () => { try { return JSON.parse(localStorage.getItem("worktrees") ?? "{}") ?? {}; } catch { return {}; } };
 const saveWorktrees = (r) => { try { localStorage.setItem("worktrees", JSON.stringify(r)); } catch {} };
 const SIGNAL = { red: "#e5534b", yellow: "#d9a441", green: "#3fb950" };
-const REPO_FOLDER = `${home()}/Documents/BLA/tripleseat/tripleseat`;
 
-// Resolves, once per lane, the GitHub repo of REPO_FOLDER and my login (lane.repo, lane.me).
+// Settings come from <mod folder>/config.json (see config.example.json). Loaded before every fetch.
+const cfg = { repoFolder: null };
+async function loadConfig() {
+  let raw;
+  try { raw = await readTextFile(`${appHome()}/mods/lanes/config.json`); }
+  catch { throw new Error("Missing config.json: copy config.example.json to config.json and set repoFolder"); }
+  let repoFolder;
+  try { repoFolder = JSON.parse(raw)?.repoFolder; } catch { throw new Error("config.json is not valid JSON"); }
+  if (typeof repoFolder !== "string" || !repoFolder.trim()) throw new Error("config.json: set repoFolder to your local checkout");
+  cfg.repoFolder = repoFolder.trim().replace(/^~(?=\/|$)/, home());
+}
+
+// Resolves, once per lane, the GitHub repo of the configured repoFolder and my login (lane.repo, lane.me).
 async function identify(lane) {
   if (!lane.repo && !lane.anyRepo) {
     const r = await exec("gh", ["repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"], { cwd: lane.folder, timeout: 30000 });
@@ -36,9 +47,10 @@ const LANES = [
     maxSessions: 3, // n: review sessions the lane keeps open at once
     groupBy: (pr) => pr.author?.login, // PRs are listed under their author
     // The lane only works for this checkout: PRs come from its GitHub repo, sessions start in it.
-    folder: REPO_FOLDER,
+    get folder() { return cfg.repoFolder; },
     // Fetch: open PRs in that repo where my review is requested.
     fetch: async function () {
+      await loadConfig();
       if (!this.repo) {
         const r = await exec("gh", ["repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"], { cwd: this.folder, timeout: 30000 });
         if (r.code !== 0) throw new Error(r.stderr.trim() || `cannot resolve repo in ${this.folder}`);
@@ -66,7 +78,7 @@ const LANES = [
       this.approved = new Set(all.filter(approvedByMe).map((pr) => pr.number));
       return all.filter((pr) => !approvedByMe(pr)).map((pr) => ({ ...pr, repository }));
     },
-    // Each session gets a git worktree of the tripleseat checkout on the PR's own branch, under the
+    // Each session gets a git worktree of the configured checkout on the PR's own branch, under the
     // directory the Herdr worktree dialog uses.
     // <worktrees.directory>/<repo>: where this lane's worktrees live.
     root: async function () {
@@ -209,9 +221,10 @@ const LANES = [
     // branch and hands it the list of comments to address.
     id: "changes-requested-lane",
     label: "Changes Requested",
-    folder: REPO_FOLDER,
+    get folder() { return cfg.repoFolder; },
     empty: "No review feedback waiting on you.",
     fetch: async function () {
+      await loadConfig();
       await identify(this);
       const query = `query($q:String!){ search(query:$q,type:ISSUE,first:30){ nodes{ ... on PullRequest{
         number title url isDraft updatedAt headRefName reviewDecision
